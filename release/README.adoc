@@ -9,15 +9,15 @@ If you're looking for information about how releases are implemented technically
 
 == How it works
 
-Releases are triggered as a link:../ci/release/Jenkinsfile[Jenkins pipeline].
-Hibernate ORM also publishes SNAPSHOT releases using an automated link:../ci/snapshot-publish.Jenkinsfile[Jenkins pipeline],
-which is triggered on a merge to the main branch. This job requires no user interactions.
+Maintainers submit releases and snapshots through the
+link:../.github/workflows/publish.yml[Publish release or snapshot workflow].
+The shared workflows in https://github.com/hibernate/.github/blob/main/PUBLISHING.md[hibernate/.github]
+also start scheduled releases and nightly snapshots.
 
-When a release job is started,
-the job coordinates with the unified Hibernate https://github.com/hibernate/hibernate-release-scripts[release scripts] in a number of stages and steps,
-calling tasks on this module's link:./release.gradle[Gradle script] and leveraging link:../jreleaser.yml[JReleaser configuration].
-
-NOTE: Snapshot releases are not relying on JReleaser but on built-in Gradle publish plugin. See the link:../ci/snapshot-publish.Jenkinsfile[Jenkinsfile].
+The shared publishing workflows use the unified Hibernate https://github.com/hibernate/hibernate-release-scripts[release scripts]
+and call tasks from this module's link:./release.gradle[Gradle script].
+Releases use JReleaser. Snapshot builds stage Gradle Maven publications locally,
+then the shared snapshot workflow verifies and uploads them to Maven Central.
 
 At a high-level, this process:
 
