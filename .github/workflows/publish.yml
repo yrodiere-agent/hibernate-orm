@@ -7,7 +7,7 @@ on:
     inputs:
       operation:
         type: choice
-        options: [Release dry run, Release, Snapshot]
+        options: [Release dry run, Snapshot]
         required: true
       version:
         description: On a branch named x.y, leave blank to infer the patch release version (x.y.1, x.y.2, etc.). Leave blank for snapshots.
@@ -20,7 +20,7 @@ permissions: {}
 
 jobs:
   publish:
-    uses: hibernate/.github/.github/workflows/publish-project.yml@main
+    uses: yrodiere-agent/.github/.github/workflows/publish-project.yml@publishing-live-test
     with:
       operation: ${{ inputs.operation }}
       version: ${{ inputs.version }}
