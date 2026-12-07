@@ -1,0 +1,16 @@
+# Verify the test App installation when this fork-only branch is pushed.
+name: Verify publishing App
+on:
+  push:
+    branches: [publishing-app-check]
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.HIBERNATE_PUBLISHING_REQUESTER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HIBERNATE_PUBLISHING_REQUESTER_APP_PRIVATE_KEY }}
+          owner: yrodiere-agent
+          repositories: .github
