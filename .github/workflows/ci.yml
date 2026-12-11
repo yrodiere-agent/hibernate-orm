@@ -3,25 +3,10 @@
 # License: GNU Lesser General Public License (LGPL), version 2.1 or later.
 # See the lgpl.txt file in the root directory or <http://www.gnu.org/licenses/lgpl-2.1.html>.
 
-# Run the branch’s database and JDK checks on pull requests, development pushes and manual dispatch.
-name: CI
-
+# Fork-only manual run of the maintenance branch integration checks.
+name: ORM integration trial
+run-name: ORM 6.6 integration trial
 on:
-  push:
-    branches-ignore:
-      # We don't want to run CI on branches for dependabot, just on the PR.
-      - 'dependabot/**'
-      # Ignore upstream maintenance/version branches (e.g. 6.6, 7.0);
-      # CI for those branches is handled through PRs.
-      - '[0-9]*.[0-9]*'
-  pull_request:
-    branches:
-      - '6.6'
-      # Ignore dependabot PRs that are not just about build dependencies or workflows;
-      # we'll reject such PRs and send one ourselves.
-      - '!dependabot/**'
-      - 'dependabot/maven/build-dependencies-**'
-      - 'dependabot/github_actions/workflow-actions-**'
   workflow_dispatch:
     inputs:
       tck-version:
@@ -35,55 +20,9 @@ on:
         description: SHA-256 of the staged TCK ZIP
         type: string
 
-permissions: { }
-
-# See https://github.com/hibernate/hibernate-orm/pull/4615 for a description of the behavior we're getting.
-concurrency:
-  # Consider that two builds are in the same concurrency group (cannot run concurrently)
-  # if they use the same workflow and are about the same branch ("ref") or pull request.
-  group: "workflow = ${{ github.workflow }}, ref = ${{ github.event.ref }}, pr = ${{ github.event.pull_request.id }}"
-  # Cancel previous builds in the same concurrency group even if they are in progress
-  # for pull requests or pushes to forks (not the upstream repository).
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.repository != 'hibernate/hibernate-orm' }}
-
+permissions:
+  contents: read
 jobs:
-
-  build:
-    # Skip push builds on forks for the main branch;
-    # this avoids duplicate CI when syncing the fork, since the upstream repo already runs CI on push to main.
-    if: github.repository == 'hibernate/hibernate-orm' || !endsWith(github.ref, '/main')
-    uses: ./.github/workflows/build.yml
-    permissions:
-      contents: read
-    with:
-      initial-build-runner-property: RUNNER_INITIAL
-      # Render documentation and check local publication staging once, alongside the H2 checks.
-      matrix-json: >-
-        [
-          {"name": "h2", "rdbms": "h2", "gradle-args": "releasePrepare", "runner-property": "RUNNER_DB_H2"},
-          {"name": "hsqldb", "rdbms": "hsqldb", "runner-property": "RUNNER_DB_HSQLDB"},
-          {"name": "derby", "rdbms": "derby", "runner-property": "RUNNER_DB_DERBY"},
-          {"name": "mysql", "rdbms": "mysql", "runner-property": "RUNNER_DB_MYSQL"},
-          {"name": "mariadb", "rdbms": "mariadb", "runner-property": "RUNNER_DB_MARIADB"},
-          {"name": "postgresql", "rdbms": "postgresql", "runner-property": "RUNNER_DB_POSTGRESQL"},
-          {"name": "edb", "rdbms": "edb", "runner-property": "RUNNER_DB_EDB"},
-          {"name": "oracle", "rdbms": "oracle", "timeout": 120, "runner-property": "RUNNER_DB_ORACLE"},
-          {"name": "db2", "rdbms": "db2", "timeout": 120, "runner-property": "RUNNER_DB_DB2"},
-          {"name": "mssql", "rdbms": "mssql", "runner-property": "RUNNER_DB_MSSQL"},
-          {"name": "sybase", "rdbms": "sybase", "timeout": 120, "runner-property": "RUNNER_DB_SYBASE"},
-          {"name": "JDK", "java-test-version": "17", "runner-property": "RUNNER_JDK"}
-          ${{ github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'jdk') || contains(github.event.pull_request.labels.*.name, 'jdk-21')) && ', {"name": "JDK", "java-test-version": "21", "runner-property": "RUNNER_JDK"}' || '' }}
-          ${{ github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'jdk') || contains(github.event.pull_request.labels.*.name, 'jdk-25')) && ', {"name": "JDK", "java-test-version": "25", "java-launcher-args": "--enable-preview", "runner-property": "RUNNER_JDK"}' || '' }}
-          ${{ github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'jdk') || contains(github.event.pull_request.labels.*.name, 'jdk-26')) && ', {"name": "JDK", "java-test-version": "26", "java-launcher-args": "--enable-preview", "runner-property": "RUNNER_JDK"}' || '' }}
-        ]
-      otp-matrix-json: >-
-        [
-          {"name": "Oracle 19c (Test Pilot)", "rdbms": "base-database-service-19c"},
-          {"name": "Oracle 21c (Test Pilot)", "rdbms": "base-database-service-21c"},
-          {"name": "Oracle 26ai (Test Pilot)", "rdbms": "base-database-service-26ai"}
-        ]
-    secrets: inherit
-
   persistence-tck:
     name: Persistence TCK 3.1 (Derby)
     # Maintenance branches run the TCK on PRs; manual CI runs can verify a staged TCK.
