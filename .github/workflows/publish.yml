@@ -22,20 +22,13 @@ jobs:
           REPO: hibernate-orm
           VALIDATE: 'true'
         run: |
-          # The project wrapper receives Portal credentials. Pin each JDK image and use its own truststore.
-          case "$JAVA_VERSION" in
-            11) image=eclipse-temurin:11-jdk-noble@sha256:d0b4047042efa7312042c789534c99ba52c493fc729cb7dc303d8173316f8b75 ;;
-            17) image=eclipse-temurin:17-jdk-noble@sha256:1f007816337aa8825999d48a14f2891baee0a52fafe572c17d0b88ddb4163158 ;;
-            21) image=eclipse-temurin:21-jdk-noble@sha256:43151467884a80872f6b3683c08969a8d07188ce3d0c357da52bb7e931c350c1 ;;
-            25) image=eclipse-temurin:25-jdk-noble@sha256:e1a6ad3d4280bd8c0e501c240b51c85534caf2322a2ae9156fc64ed263f3892f ;;
-            *) echo "::error::Unsupported Plugin Portal JDK: $JAVA_VERSION"; exit 1 ;;
-          esac
+          # Use the configured JDK and its truststore inside the container that receives the Portal credentials.
           docker run --rm --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" -e HOME=/tmp -e JAVA_TOOL_OPTIONS=-Duser.home=/tmp \
             -e GRADLE_PUBLISH_KEY -e GRADLE_PUBLISH_SECRET -e PROJECT -e VALIDATE -e WORKSPACE="/work/$REPO" \
             -v "$PWD:/work/$REPO" -v "$GITHUB_WORKSPACE/scripts:/scripts:ro" \
             -w "/work/$REPO" --entrypoint bash \
-            "$image" \
+            "eclipse-temurin:${JAVA_VERSION}-jdk-noble" \
             -ec 'if [[ "$VALIDATE" == true ]]; then
                    ./gradlew --version
                    ./gradlew --no-scan --no-daemon --no-build-cache publishPlugins --validate-only
