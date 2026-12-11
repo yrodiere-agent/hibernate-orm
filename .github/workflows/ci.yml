@@ -1,25 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright Red Hat Inc. and Hibernate Authors
 
-# Run the branch’s database and JDK checks on pull requests, development pushes and manual dispatch.
-name: CI
-
+# Fork-only manual run of the maintenance branch integration checks.
+name: ORM integration trial
+run-name: ORM 7.2 integration trial
 on:
-  push:
-    branches-ignore:
-      # We don't want to run CI on branches for dependabot, just on the PR.
-      - 'dependabot/**'
-      # Ignore upstream maintenance/version branches (e.g. 6.6, 7.0);
-      # CI for those branches is handled through PRs.
-      - '[0-9]*.[0-9]*'
-  pull_request:
-    branches:
-      - '7.2'
-      # Ignore dependabot PRs that are not just about build dependencies or workflows;
-      # we'll reject such PRs and send one ourselves.
-      - '!dependabot/**'
-      - 'dependabot/maven/build-dependencies-**'
-      - 'dependabot/github_actions/workflow-actions-**'
   workflow_dispatch:
     inputs:
       tck-url:
@@ -29,56 +14,9 @@ on:
         description: SHA-256 of the staged TCK ZIP
         type: string
 
-permissions: { }
-
-# See https://github.com/hibernate/hibernate-orm/pull/4615 for a description of the behavior we're getting.
-concurrency:
-  # Consider that two builds are in the same concurrency group (cannot run concurrently)
-  # if they use the same workflow and are about the same branch ("ref") or pull request.
-  group: "workflow = ${{ github.workflow }}, ref = ${{ github.event.ref }}, pr = ${{ github.event.pull_request.id }}"
-  # Cancel previous builds in the same concurrency group even if they are in progress
-  # for pull requests or pushes to forks (not the upstream repository).
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.repository != 'hibernate/hibernate-orm' }}
-
+permissions:
+  contents: read
 jobs:
-
-  build:
-    # Skip push builds on forks for the main branch;
-    # this avoids duplicate CI when syncing the fork, since the upstream repo already runs CI on push to main.
-    if: github.repository == 'hibernate/hibernate-orm' || !endsWith(github.ref, '/main')
-    uses: ./.github/workflows/build.yml
-    permissions:
-      contents: read
-    with:
-      initial-build-runner-property: RUNNER_INITIAL
-      # Render documentation and check local publication staging once, alongside the H2 checks.
-      matrix-json: >-
-        [
-          {"name": "h2", "rdbms": "h2", "gradle-args": "releasePrepare", "runner-property": "RUNNER_DB_H2"},
-          {"name": "hsqldb", "rdbms": "hsqldb", "runner-property": "RUNNER_DB_HSQLDB"},
-          {"name": "mysql", "rdbms": "mysql", "runner-property": "RUNNER_DB_MYSQL"},
-          {"name": "mariadb", "rdbms": "mariadb", "runner-property": "RUNNER_DB_MARIADB"},
-          {"name": "postgresql", "rdbms": "postgresql", "runner-property": "RUNNER_DB_POSTGRESQL"},
-          {"name": "edb", "rdbms": "edb", "runner-property": "RUNNER_DB_EDB"},
-          {"name": "oracle", "rdbms": "oracle", "timeout": 120, "runner-property": "RUNNER_DB_ORACLE"},
-          {"name": "db2", "rdbms": "db2", "timeout": 120, "runner-property": "RUNNER_DB_DB2"},
-          {"name": "mssql", "rdbms": "mssql", "runner-property": "RUNNER_DB_MSSQL"},
-          {"name": "sybase", "rdbms": "sybase", "timeout": 120, "runner-property": "RUNNER_DB_SYBASE"},
-          {"name": "JDK", "java-test-version": "17", "runner-property": "RUNNER_JDK"},
-          {"name": "JDK 17 build", "java-build-version": "17", "gradle-args": "-Porm.jdk.min=17", "runner-property": "RUNNER_JDK"}
-          ${{ github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'jdk') || contains(github.event.pull_request.labels.*.name, 'jdk-21')) && ', {"name": "JDK", "java-test-version": "21", "runner-property": "RUNNER_JDK"}' || '' }}
-          ${{ github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'jdk') || contains(github.event.pull_request.labels.*.name, 'jdk-25')) && ', {"name": "JDK", "java-test-version": "25", "java-launcher-args": "--enable-preview", "gradle-args": "-PskipJacoco=true", "runner-property": "RUNNER_JDK"}' || '' }}
-          ${{ github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'jdk') || contains(github.event.pull_request.labels.*.name, 'jdk-26')) && ', {"name": "JDK", "java-test-version": "26", "java-launcher-args": "--enable-preview -Dnet.bytebuddy.experimental=true", "gradle-args": "-PskipJacoco=true", "runner-property": "RUNNER_JDK"}' || '' }}
-          ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'tidb') && ', {"name": "tidb", "rdbms": "tidb", "runner-property": "RUNNER_DB_TIDB"}' || '' }}
-        ]
-      otp-matrix-json: >-
-        [
-          {"name": "Oracle 19c (Test Pilot)", "rdbms": "base-database-service-19c"},
-          {"name": "Oracle 21c (Test Pilot)", "rdbms": "base-database-service-21c"},
-          {"name": "Oracle 26ai (Test Pilot)", "rdbms": "base-database-service-26ai"}
-        ]
-    secrets: inherit
-
   persistence-tck:
     name: Persistence TCK 3.2 (PostgreSQL)
     # Maintenance branches run the TCK on PRs; manual CI runs can verify a staged TCK.
@@ -135,3 +73,90 @@ jobs:
           path: |
             ${{ runner.temp }}/tck/persistence-tck/bin/target/failsafe-reports/
             ${{ runner.temp }}/tck/persistence-tck/bin/target/test-reports/
+
+  orm-for-quarkus:
+    name: Build ORM for Quarkus 3.33
+    runs-on: ubuntu-latest
+    outputs:
+      orm-version: ${{ steps.version.outputs.version }}
+      quarkus-sha: ${{ steps.quarkus.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '25'
+      - id: version
+        run: echo "version=$(sed -n 's/^hibernateVersion=//p' gradle/version.properties)" >> "$GITHUB_OUTPUT"
+      - name: Install ORM locally
+        run: ./gradlew -Igradle/init.gradle publishToMavenLocal -x test --no-scan --no-daemon
+      - name: Bundle the locally built ORM artifacts
+        run: tar czf orm-maven.tgz -C "$HOME/.m2/repository" org/hibernate
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: orm-maven
+          path: orm-maven.tgz
+          retention-days: 10
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: quarkus
+        with:
+          repository: quarkusio/quarkus
+          ref: '3.33'
+          path: quarkus
+          persist-credentials: false
+
+  quarkus:
+    name: Quarkus 3.33 / ${{ matrix.suite }}
+    needs: orm-for-quarkus
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        suite: [JVM, Data1, Data2, Data3, Data4, Data5, Data6, Data7]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: quarkusio/quarkus
+          ref: ${{ needs.orm-for-quarkus.outputs.quarkus-sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: orm-maven
+      - name: Build Quarkus against the ORM checkout
+        env:
+          ORM_VERSION: ${{ needs.orm-for-quarkus.outputs.orm-version }}
+        run: |
+          mkdir -p "$HOME/.m2/repository"
+          tar xzf orm-maven.tgz -C "$HOME/.m2/repository"
+          # Nested Maven builds need the same ORM version as the top-level reactor.
+          sed -i "s|<hibernate-orm.version>[^<]*</hibernate-orm.version>|<hibernate-orm.version>${ORM_VERSION}</hibernate-orm.version>|" pom.xml
+          grep -Fq "<hibernate-orm.version>${ORM_VERSION}</hibernate-orm.version>" pom.xml
+          ./mvnw -B -ntp -pl '!docs' -Dquickly install
+      - name: Run compatibility tests
+        env:
+          SUITE: ${{ matrix.suite }}
+          TESTCONTAINERS_RYUK_CONTAINER_PRIVILEGED: 'true'
+        run: |
+          if [[ "$SUITE" == JVM ]]; then
+            ./mvnw -B -ntp -pl :quarkus-hibernate-orm -amd verify -Dstart-containers -Dtest-containers -Dskip.gradle.build
+          else
+            # Use module names maintained by this exact Quarkus revision.
+            modules=$(jq -er --arg suite "$SUITE" '.include[] | select(.category == $suite) | .["test-modules"]' .github/native-tests.json)
+            ./mvnw -B -ntp -f integration-tests -pl "${modules// /}" verify -Dnative -Dquarkus.native.container-build=true -Dnative.surefire.skip -Dno-descriptor-tests -Dstart-containers -Dtest-containers -Dskip.gradle.build
+          fi
+      - name: Upload failure reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: quarkus-${{ matrix.suite }}-reports
+          path: |
+            **/target/surefire-reports/
+            **/target/failsafe-reports/
