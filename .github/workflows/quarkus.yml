@@ -16,20 +16,23 @@ on:
 permissions:
   contents: read
 
+env:
+  MIRROR_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2/
+
+  # The wrapper downloads Maven before Maven can read repository settings.
+  MVNW_REPOURL: https://maven-central.storage-download.googleapis.com/maven2
+
 jobs:
   prepare:
-    name: Build ORM for Quarkus ${{ inputs.quarkus-branch }}
+    name: Build ORM and Quarkus ${{ inputs.quarkus-branch }}
     runs-on: ubuntu-latest
-    env:
-      MIRROR_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2/
     outputs:
-      orm-version: ${{ steps.version.outputs.version }}
       quarkus-sha: ${{ steps.quarkus.outputs.commit }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
@@ -37,15 +40,8 @@ jobs:
         run: echo "version=$(sed -n 's/^hibernateVersion=//p' gradle/version.properties)" >> "$GITHUB_OUTPUT"
       - name: Install ORM locally
         run: ./gradlew -Igradle/init.gradle publishToMavenLocal -x test --no-scan --no-daemon
-      - name: Bundle the locally built ORM artifacts
-        run: tar czf orm-maven.tgz -C "$HOME/.m2/repository" org/hibernate
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: orm-maven
-          path: orm-maven.tgz
-          retention-days: 1
       # Resolve the downstream branch once so every suite tests the same Quarkus commit.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: quarkus
         with:
           repository: quarkusio/quarkus
@@ -53,13 +49,46 @@ jobs:
           path: quarkus
           persist-credentials: false
 
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.quarkus-java-version }}
+      - name: Install Quarkus against the locally built ORM
+        working-directory: quarkus
+        env:
+          ORM_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cp .github/mvn-settings.xml "$HOME/.m2/settings.xml"
+          # Maven invokes Gradle to assemble Quarkus tooling. Gradle reads its own repository settings.
+          init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          install -Dm644 ../gradle/init.gradle "$init_dir/orm-mirror.gradle"
+          # The Plugin Portal redirects Kotlin dependencies to Central. Try the mirrored Central first.
+          cat > "$init_dir/quarkus-plugins.gradle" <<'EOF'
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          EOF
+          # Nested Maven builds need the same ORM version as the top-level reactor.
+          sed -i "s|<hibernate-orm.version>[^<]*</hibernate-orm.version>|<hibernate-orm.version>${ORM_VERSION}</hibernate-orm.version>|" pom.xml
+          grep -Fq "<hibernate-orm.version>${ORM_VERSION}</hibernate-orm.version>" pom.xml
+          ./mvnw -B -ntp -pl '!docs' -Dquickly -DskipTests -DskipITs install
+      - name: Bundle ORM and Quarkus for the test jobs
+        run: tar czf maven-repository.tgz -C "$HOME/.m2/repository" org/hibernate io/quarkus
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compatibility-build
+          path: |
+            maven-repository.tgz
+            quarkus/pom.xml
+          retention-days: 1
+
   test:
     name: ${{ matrix.name }}
     needs: prepare
     runs-on: ubuntu-latest
-    # The wrapper downloads Maven before Maven can read repository settings.
-    env:
-      MVNW_REPOURL: https://maven-central.storage-download.googleapis.com/maven2
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -104,30 +133,26 @@ jobs:
               hibernate-reactive-mysql, hibernate-reactive-mysql-agroal-flyway, hibernate-reactive-panache,
               hibernate-reactive-panache-kotlin, hibernate-reactive-oracle
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: quarkusio/quarkus
           ref: ${{ needs.prepare.outputs.quarkus-sha }}
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: ${{ inputs.quarkus-java-version }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: orm-maven
-      - name: Build Quarkus against the ORM checkout
-        env:
-          ORM_VERSION: ${{ needs.prepare.outputs.orm-version }}
+          name: compatibility-build
+          path: ${{ runner.temp }}/compatibility-build
+      - name: Restore the compatibility build
         run: |
           mkdir -p "$HOME/.m2/repository"
-          # Use Quarkus CI settings for the reactor and for Maven launched by its tests.
           cp .github/mvn-settings.xml "$HOME/.m2/settings.xml"
-          tar xzf orm-maven.tgz -C "$HOME/.m2/repository"
-          # Nested Maven builds need the same ORM version as the top-level reactor.
-          sed -i "s|<hibernate-orm.version>[^<]*</hibernate-orm.version>|<hibernate-orm.version>${ORM_VERSION}</hibernate-orm.version>|" pom.xml
-          grep -Fq "<hibernate-orm.version>${ORM_VERSION}</hibernate-orm.version>" pom.xml
-          ./mvnw -B -ntp -pl '!docs' -Dquickly install
+          tar xzf "$RUNNER_TEMP/compatibility-build/maven-repository.tgz" -C "$HOME/.m2/repository"
+          # The test reactor reads its source POM even when its dependencies are already installed.
+          cp "$RUNNER_TEMP/compatibility-build/quarkus/pom.xml" pom.xml
       - name: Run compatibility tests
         env:
           SUITE: ${{ matrix.name }}
@@ -142,7 +167,7 @@ jobs:
           fi
       - name: Upload failure reports
         if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: quarkus-${{ matrix.name }}-reports
           path: |
