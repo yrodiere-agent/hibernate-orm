@@ -20,6 +20,8 @@ jobs:
   prepare:
     name: Build ORM for Quarkus ${{ inputs.quarkus-branch }}
     runs-on: ubuntu-latest
+    env:
+      MIRROR_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2/
     outputs:
       orm-version: ${{ steps.version.outputs.version }}
       quarkus-sha: ${{ steps.quarkus.outputs.commit }}
@@ -55,6 +57,9 @@ jobs:
     name: ${{ matrix.name }}
     needs: prepare
     runs-on: ubuntu-latest
+    # The wrapper downloads Maven before Maven can read repository settings.
+    env:
+      MVNW_REPOURL: https://maven-central.storage-download.googleapis.com/maven2
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -116,6 +121,8 @@ jobs:
           ORM_VERSION: ${{ needs.prepare.outputs.orm-version }}
         run: |
           mkdir -p "$HOME/.m2/repository"
+          # Use Quarkus CI settings for the reactor and for Maven launched by its tests.
+          cp .github/mvn-settings.xml "$HOME/.m2/settings.xml"
           tar xzf orm-maven.tgz -C "$HOME/.m2/repository"
           # Nested Maven builds need the same ORM version as the top-level reactor.
           sed -i "s|<hibernate-orm.version>[^<]*</hibernate-orm.version>|<hibernate-orm.version>${ORM_VERSION}</hibernate-orm.version>|" pom.xml
