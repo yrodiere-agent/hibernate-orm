@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright Red Hat Inc. and Hibernate Authors
+
+# Test an ORM checkout against its downstream Quarkus series when requested by ci.yml.
+name: Quarkus compatibility
+on:
+  workflow_call:
+    inputs:
+      quarkus-branch:
+        type: string
+        required: true
+      quarkus-java-version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Build ORM for Quarkus ${{ inputs.quarkus-branch }}
+    runs-on: ubuntu-latest
+    outputs:
+      orm-version: ${{ steps.version.outputs.version }}
+      quarkus-sha: ${{ steps.quarkus.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '25'
+      - id: version
+        run: echo "version=$(sed -n 's/^hibernateVersion=//p' gradle/version.properties)" >> "$GITHUB_OUTPUT"
+      - name: Install ORM locally
+        run: ./gradlew -Igradle/init.gradle publishToMavenLocal -x test --no-scan --no-daemon
+      - name: Bundle the locally built ORM artifacts
+        run: tar czf orm-maven.tgz -C "$HOME/.m2/repository" org/hibernate
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: orm-maven
+          path: orm-maven.tgz
+          retention-days: 1
+      # Resolve the downstream branch once so every suite tests the same Quarkus commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: quarkus
+        with:
+          repository: quarkusio/quarkus
+          ref: ${{ inputs.quarkus-branch }}
+          path: quarkus
+          persist-credentials: false
+
+  test:
+    name: ${{ matrix.name }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      # Leave hosted runner capacity for the regular CI matrix.
+      max-parallel: 2
+      matrix:
+        include:
+          - name: JVM
+            projects: >-
+              :quarkus-hibernate-orm, !integration-tests/kafka-oauth-keycloak,
+              !integration-tests/kafka-sasl-elytron, !integration-tests/hibernate-search-orm-opensearch,
+              !integration-tests/hibernate-search-orm-elasticsearch-outbox-polling,
+              !integration-tests/hibernate-search-orm-elasticsearch-tenancy, !integration-tests/maven,
+              !integration-tests/quartz, !integration-tests/reactive-messaging-kafka,
+              !integration-tests/resteasy-reactive-kotlin/standard,
+              !integration-tests/opentelemetry-reactive-messaging,
+              !integration-tests/virtual-threads/kafka-virtual-threads,
+              !integration-tests/smallrye-jwt-oidc-webapp,
+              !extensions/oidc-db-token-state-manager/deployment, !docs
+          - name: Native - JPA and tenancy
+            projects: >-
+              jpa-h2, jpa-h2-embedded, jpa-mariadb, jpa-mssql, jpa-without-entity,
+              hibernate-orm-tenancy/datasource, hibernate-orm-tenancy/connection-resolver,
+              hibernate-orm-tenancy/connection-resolver-legacy-qualifiers
+          - name: Native - JPA mappings and databases
+            projects: >-
+              jpa, jpa-mapping-xml/legacy-app, jpa-mapping-xml/modern-app, jpa-mysql, jpa-db2, jpa-oracle
+          - name: Native - ORM extensions
+            projects: >-
+              hibernate-orm-panache, hibernate-orm-panache-kotlin, hibernate-orm-envers,
+              hibernate-orm-rest-data-panache
+          - name: Native - PostgreSQL and schema tenancy
+            projects: >-
+              jpa-postgresql, jpa-postgresql-withxml, hibernate-reactive-postgresql,
+              hibernate-orm-tenancy/schema, hibernate-orm-tenancy/schema-mariadb
+          - name: Native - Hibernate Search
+            projects: >-
+              hibernate-search-orm-elasticsearch, hibernate-search-orm-elasticsearch-outbox-polling
+          - name: Native - Hibernate Reactive
+            projects: >-
+              hibernate-reactive-db2, hibernate-reactive-mariadb, hibernate-reactive-mssql,
+              hibernate-reactive-mysql, hibernate-reactive-mysql-agroal-flyway, hibernate-reactive-panache,
+              hibernate-reactive-panache-kotlin, hibernate-reactive-oracle
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: quarkusio/quarkus
+          ref: ${{ needs.prepare.outputs.quarkus-sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.quarkus-java-version }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: orm-maven
+      - name: Build Quarkus against the ORM checkout
+        env:
+          ORM_VERSION: ${{ needs.prepare.outputs.orm-version }}
+        run: |
+          mkdir -p "$HOME/.m2/repository"
+          tar xzf orm-maven.tgz -C "$HOME/.m2/repository"
+          # Nested Maven builds need the same ORM version as the top-level reactor.
+          sed -i "s|<hibernate-orm.version>[^<]*</hibernate-orm.version>|<hibernate-orm.version>${ORM_VERSION}</hibernate-orm.version>|" pom.xml
+          grep -Fq "<hibernate-orm.version>${ORM_VERSION}</hibernate-orm.version>" pom.xml
+          ./mvnw -B -ntp -pl '!docs' -Dquickly install
+      - name: Run compatibility tests
+        env:
+          SUITE: ${{ matrix.name }}
+          PROJECTS: ${{ matrix.projects }}
+          TESTCONTAINERS_RYUK_CONTAINER_PRIVILEGED: 'true'
+        run: |
+          selector="${PROJECTS// /}"
+          if [[ "$SUITE" == JVM ]]; then
+            ./mvnw -B -ntp -pl "$selector" -amd verify -Dstart-containers -Dtest-containers -Dskip.gradle.build
+          else
+            ./mvnw -B -ntp -f integration-tests -pl "$selector" verify -Dnative -Dquarkus.native.native-image-xmx=6g -Dquarkus.native.container-build=true -Dnative.surefire.skip -Dno-descriptor-tests -Dstart-containers -Dtest-containers -Dskip.gradle.build
+          fi
+      - name: Upload failure reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: quarkus-${{ matrix.name }}-reports
+          path: |
+            **/target/surefire-reports/
+            **/target/failsafe-reports/
