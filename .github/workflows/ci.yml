@@ -1,162 +1,22 @@
-# SPDX-License-Identifier: Apache-2.0
-# Copyright Red Hat Inc. and Hibernate Authors
-
-# Run the branch’s database and JDK checks on pull requests, development pushes and manual dispatch.
-name: CI
-
-on:
-  push:
-    branches-ignore:
-      # We don't want to run CI on branches for dependabot, just on the PR.
-      - 'dependabot/**'
-      # Ignore upstream maintenance/version branches (e.g. 6.6, 7.0);
-      # CI for those branches is handled through PRs.
-      - '[0-9]*.[0-9]*'
-  pull_request:
-    branches:
-      - '7.4'
-      # Ignore dependabot PRs that are not just about build dependencies or workflows;
-      # we'll reject such PRs and send one ourselves.
-      - '!dependabot/**'
-      - 'dependabot/maven/build-dependencies-**'
-      - 'dependabot/github_actions/workflow-actions-**'
-  workflow_dispatch:
-    inputs:
-      quarkus:
-        description: Run Quarkus compatibility tests
-        type: boolean
-        default: false
-      tck-url:
-        description: Optional staged Persistence TCK ZIP URL
-        type: string
-      tck-sha256:
-        description: SHA-256 of the staged TCK ZIP
-        type: string
-
-permissions: { }
-
-# See https://github.com/hibernate/hibernate-orm/pull/4615 for a description of the behavior we're getting.
-concurrency:
-  # Consider that two builds are in the same concurrency group (cannot run concurrently)
-  # if they use the same workflow and are about the same branch ("ref") or pull request.
-  group: "workflow = ${{ github.workflow }}, ref = ${{ github.event.ref }}, pr = ${{ github.event.pull_request.id }}"
-  # Cancel previous builds in the same concurrency group even if they are in progress
-  # for pull requests or pushes to forks (not the upstream repository).
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.repository != 'hibernate/hibernate-orm' }}
-
+# Fork-only manual comparison of the Sybase startup script on hosted runner images.
+name: Sybase startup comparison
+on: workflow_dispatch
+permissions:
+  contents: read
 jobs:
-
-  build:
-    # Skip push builds on forks for the main branch;
-    # this avoids duplicate CI when syncing the fork, since the upstream repo already runs CI on push to main.
-    if: github.repository == 'hibernate/hibernate-orm' || !endsWith(github.ref, '/main')
-    uses: ./.github/workflows/build.yml
-    permissions:
-      contents: read
-    with:
-      initial-build-runner-property: RUNNER_INITIAL
-      # Render documentation and check local publication staging once, alongside the H2 checks.
-      matrix-json: >-
-        [
-          {"name": "h2", "rdbms": "h2", "gradle-args": "releasePrepare", "runner-property": "RUNNER_DB_H2"},
-          {"name": "hsqldb", "rdbms": "hsqldb", "runner-property": "RUNNER_DB_HSQLDB"},
-          {"name": "mysql", "rdbms": "mysql", "runner-property": "RUNNER_DB_MYSQL"},
-          {"name": "mariadb", "rdbms": "mariadb", "runner-property": "RUNNER_DB_MARIADB"},
-          {"name": "postgresql", "rdbms": "postgresql", "runner-property": "RUNNER_DB_POSTGRESQL"},
-          {"name": "spannerpgsql", "rdbms": "spannerpgsql", "runner-property": "RUNNER_DB_SPANNERPGSQL"},
-          {"name": "spanner", "rdbms": "spanner", "runner-property": "RUNNER_DB_SPANNER"},
-          {"name": "edb", "rdbms": "edb", "runner-property": "RUNNER_DB_EDB"},
-          {"name": "oracle", "rdbms": "oracle", "timeout": 120, "runner-property": "RUNNER_DB_ORACLE"},
-          {"name": "db2", "rdbms": "db2", "timeout": 120, "runner-property": "RUNNER_DB_DB2"},
-          {"name": "mssql", "rdbms": "mssql", "runner-property": "RUNNER_DB_MSSQL"},
-          {"name": "sybase", "rdbms": "sybase", "timeout": 120, "runner-property": "RUNNER_DB_SYBASE"},
-          {"name": "JDK", "java-test-version": "17", "runner-property": "RUNNER_JDK"},
-          {"name": "JDK 17 build", "java-build-version": "17", "gradle-args": "-Porm.jdk.min=17", "runner-property": "RUNNER_JDK"}
-          ${{ github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'jdk') || contains(github.event.pull_request.labels.*.name, 'jdk-21')) && ', {"name": "JDK", "java-test-version": "21", "runner-property": "RUNNER_JDK"}' || '' }}
-          ${{ github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'jdk') || contains(github.event.pull_request.labels.*.name, 'jdk-25')) && ', {"name": "JDK", "java-test-version": "25", "java-launcher-args": "--enable-preview", "runner-property": "RUNNER_JDK"}' || '' }}
-          ${{ github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'jdk') || contains(github.event.pull_request.labels.*.name, 'jdk-26')) && ', {"name": "JDK", "java-test-version": "26", "java-launcher-args": "--enable-preview", "runner-property": "RUNNER_JDK"}' || '' }}
-          ${{ github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'jdk') || contains(github.event.pull_request.labels.*.name, 'jdk-27')) && ', {"name": "JDK", "java-test-version": "27", "java-launcher-args": "--enable-preview", "gradle-args": "-PskipJacoco=true", "runner-property": "RUNNER_JDK"}' || '' }}
-          ${{ github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'jdk') || contains(github.event.pull_request.labels.*.name, 'jdk-28')) && ', {"name": "JDK", "java-test-version": "28", "java-launcher-args": "--enable-preview -Dnet.bytebuddy.experimental=true", "java-test-from": "jdk.java.net", "gradle-args": "-PskipJacoco=true -PskipCheckerFramework=true", "runner-property": "RUNNER_JDK"}' || '' }}
-          ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'tidb') && ', {"name": "tidb", "rdbms": "tidb", "runner-property": "RUNNER_DB_TIDB"}' || '' }}
-          ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'informix') && ', {"name": "informix", "rdbms": "informix", "gradle-args": "-Ptest.threads=1", "runner-property": "RUNNER_DB_INFORMIX"}' || '' }}
-        ]
-      otp-matrix-json: >-
-        [
-          {"name": "19c", "rdbms": "base-database-service-19c"},
-          {"name": "21c", "rdbms": "base-database-service-21c"},
-          {"name": "26ai", "rdbms": "base-database-service-26ai"}
-        ]
-    secrets: inherit
-
-  persistence-tck:
-    name: Persistence TCK 3.2 (PostgreSQL)
-    # Maintenance branches run the TCK on PRs; manual CI runs can verify a staged TCK.
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    env:
-      MIRROR_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2/
-      TCK_URL: ${{ inputs.tck-url || 'https://download.eclipse.org/jakartaee/persistence/3.2/jakarta-persistence-tck-3.2.1.zip' }}
-      TCK_SHA256: ${{ inputs.tck-sha256 || '1d282675f43fa13cf8ab2537d6dbfb1e1c95f7b838ab7cdd053e185c363a6519' }}
+  startup:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: hibernate/jakarta-tck-runner
-          ref: dea6c976dfae0f714b91ec6b078205f87d4b70ec
-          path: tck-runner
-          persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '25'
-      - name: Install this checkout into the local Maven repository
+      - run: ./docker_db.sh sybase
+      - if: failure()
         run: |
-          ./gradlew -Igradle/init.gradle publishToMavenLocal :hibernate-testing:publishToMavenLocal :hibernate-platform:publishToMavenLocal -x test --no-scan
-          echo "HIBERNATE_VERSION=$(sed -n 's/^hibernateVersion=//p' gradle/version.properties)" >> "$GITHUB_ENV"
-      - name: Start PostgreSQL
-        run: ./docker_db.sh postgresql
-      # ORM builds on JDK 25; the TCK tests the supported Java 17 baseline.
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Run the Persistence TCK
-        env:
-          TCK_HOME: ${{ runner.temp }}/tck
-          RDBMS: postgresql
-        run: |
-          mkdir -p "$HOME/.m2" "$TCK_HOME"
-          cat > "$HOME/.m2/settings.xml" <<EOF
-          <settings><mirrors><mirror>
-            <id>google-central</id><mirrorOf>central</mirrorOf><url>${MIRROR_MAVEN_CENTRAL_URL}</url>
-          </mirror></mirrors></settings>
-          EOF
-          curl --fail --location --silent --show-error "$TCK_URL" -o "$TCK_HOME/bundle.zip"
-          [[ "$TCK_SHA256" =~ ^[[:xdigit:]]{64}$ ]]
-          echo "$TCK_SHA256  $TCK_HOME/bundle.zip" | sha256sum --check
-          unzip -qo "$TCK_HOME/bundle.zip" -d "$TCK_HOME"
-          # The PostgreSQL profile runs directly on the runner and needs no private JDBC driver.
-          bash -e tck-runner/jpa-3.2/run.sh
-          test -s "$TCK_HOME/persistence-tck/bin/target/failsafe-reports/failsafe-summary.xml"
-      - name: Upload TCK reports
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: persistence-tck-reports
-          path: |
-            ${{ runner.temp }}/tck/persistence-tck/bin/target/failsafe-reports/
-            ${{ runner.temp }}/tck/persistence-tck/bin/target/test-reports/
-
-  quarkus:
-    # Downstream JVM and native builds are expensive; run them only on explicit request.
-    if: inputs.quarkus || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'quarkus'))
-    uses: ./.github/workflows/quarkus.yml
-    permissions:
-      contents: read
-    with:
-      quarkus-branch: '3.40'
-      quarkus-java-version: '17'
+          docker inspect sybase --format '{{json .State}}'
+          docker logs --tail 100 sybase
+          docker exec sybase tail -60 /opt/sybase/ASE-16_0/install/MYSYBASE.log || true
