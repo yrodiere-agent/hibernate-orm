@@ -91,6 +91,7 @@ jobs:
     permissions:
       contents: read
     env:
+      MIRROR_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2/
       TCK_URL: ${{ inputs.tck-url || 'https://download.eclipse.org/jakartaee/persistence/3.2/jakarta-persistence-tck-3.2.1.zip' }}
       TCK_SHA256: ${{ inputs.tck-sha256 || '1d282675f43fa13cf8ab2537d6dbfb1e1c95f7b838ab7cdd053e185c363a6519' }}
     steps:
@@ -123,7 +124,12 @@ jobs:
           TCK_HOME: ${{ runner.temp }}/tck
           RDBMS: postgresql
         run: |
-          mkdir -p "$TCK_HOME"
+          mkdir -p "$HOME/.m2" "$TCK_HOME"
+          cat > "$HOME/.m2/settings.xml" <<EOF
+          <settings><mirrors><mirror>
+            <id>google-central</id><mirrorOf>central</mirrorOf><url>${MIRROR_MAVEN_CENTRAL_URL}</url>
+          </mirror></mirrors></settings>
+          EOF
           curl --fail --location --silent --show-error "$TCK_URL" -o "$TCK_HOME/bundle.zip"
           [[ "$TCK_SHA256" =~ ^[[:xdigit:]]{64}$ ]]
           echo "$TCK_SHA256  $TCK_HOME/bundle.zip" | sha256sum --check
