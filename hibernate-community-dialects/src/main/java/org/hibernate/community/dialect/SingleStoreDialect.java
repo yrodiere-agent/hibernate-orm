@@ -97,6 +97,7 @@ import org.hibernate.type.NullType;
 import org.hibernate.type.SqlTypes;
 import org.hibernate.type.StandardBasicTypes;
 import org.hibernate.type.descriptor.java.JavaType;
+import org.hibernate.type.descriptor.jdbc.ArrayJdbcType;
 import org.hibernate.type.descriptor.jdbc.EnumJdbcType;
 import org.hibernate.type.descriptor.jdbc.JdbcType;
 import org.hibernate.type.descriptor.jdbc.NullJdbcType;
@@ -243,7 +244,10 @@ public class SingleStoreDialect extends Dialect {
 		@Override
 		public Size resolveSize(
 				JdbcType jdbcType, JavaType<?> javaType, Integer precision, Integer scale, Long length) {
-			switch ( jdbcType.getDdlTypeCode() ) {
+			final JdbcType elementJdbcType = jdbcType instanceof ArrayJdbcType arrayJdbcType
+				? arrayJdbcType.getElementJdbcType()
+				: jdbcType;
+			switch ( elementJdbcType.getDdlTypeCode() ) {
 				case BIT:
 					if ( length != null ) {
 						return Size.length( Math.min( Math.max( length, 1 ), 64 ) );
@@ -855,6 +859,12 @@ public class SingleStoreDialect extends Dialect {
 	@Override
 	public void appendLiteral(SqlAppender appender, String literal) {
 		appender.appendSql( '\'' );
+		appendLiteralContent( appender, literal );
+		appender.appendSql( '\'' );
+	}
+
+	@Override
+	public void appendLiteralContent(SqlAppender appender, String literal) {
 		for ( int i = 0; i < literal.length(); i++ ) {
 			final char c = literal.charAt( i );
 			if ( c == '\'' ) {
@@ -865,7 +875,6 @@ public class SingleStoreDialect extends Dialect {
 			}
 			appender.appendSql( c );
 		}
-		appender.appendSql( '\'' );
 	}
 
 	@Override

@@ -39,6 +39,7 @@ import org.hibernate.event.monitor.spi.EventMonitor;
 import org.hibernate.event.spi.PreLoadEventListener;
 import org.hibernate.internal.util.ImmutableBitSet;
 import org.hibernate.loader.ast.spi.CascadingFetchProfile;
+import org.hibernate.metamodel.mapping.AttributeMapping;
 import org.hibernate.metamodel.mapping.AttributeMetadata;
 import org.hibernate.metamodel.mapping.CompositeIdentifierMapping;
 import org.hibernate.metamodel.mapping.EntityValuedModelPart;
@@ -63,6 +64,7 @@ import org.hibernate.sql.results.graph.collection.internal.UnfetchedCollectionAs
 import org.hibernate.sql.results.graph.entity.EntityInitializer;
 import org.hibernate.sql.results.graph.entity.EntityResultGraphNode;
 import org.hibernate.sql.results.graph.internal.AbstractInitializer;
+import org.hibernate.sql.results.internal.DefaultValueAssembler;
 import org.hibernate.sql.results.internal.NullValueAssembler;
 import org.hibernate.sql.results.jdbc.spi.JdbcValuesSourceProcessingOptions;
 import org.hibernate.sql.results.jdbc.spi.RowProcessingState;
@@ -287,8 +289,8 @@ public class EntityInitializerImpl
 				// Version fetch is only expected to be null when the version
 				// property is excluded from audit tables
 				assert entityDescriptor.getAuditMapping() != null
-						&& entityDescriptor.isPropertyAuditedExcluded(
-								versionMapping.getVersionAttribute().getStateArrayPosition() );
+					&& entityDescriptor.isPropertyAuditedExcluded(
+						versionMapping.getVersionAttribute().getStateArrayPosition() );
 				versionAssembler = null;
 			}
 		}
@@ -338,7 +340,7 @@ public class EntityInitializerImpl
 			final var fetch = resultDescriptor.findFetch( attributeMapping );
 			final var stateAssembler =
 					fetch == null
-							? new NullValueAssembler<>( attributeMapping.getMappedType().getMappedJavaType() )
+							? unfetchedAttributeAssembler( attributeMapping )
 							: fetch.createAssembler( this, creationState );
 
 			final int stateArrayPosition = attributeMapping.getStateArrayPosition();
@@ -483,6 +485,18 @@ public class EntityInitializerImpl
 
 		this.keyAssembler = keyResult == null ? null : keyResult.createResultAssembler( this, creationState );
 		this.affectedByFilter = affectedByFilter;
+	}
+
+	private static DomainResultAssembler<?> unfetchedAttributeAssembler(AttributeMapping attributeMapping) {
+		final var javaType = attributeMapping.getMappedType().getMappedJavaType();
+		final var propertyAccess = attributeMapping.getPropertyAccess();
+		// Audit tables omit the columns of excluded attributes. When assembling an entity
+		// from an audit row, supply null for reference attributes and defaults for primitives.
+		// Inspect the declared property type: int and Integer share the same JavaType descriptor.
+		assert propertyAccess != null;
+		return propertyAccess.getGetter().getReturnTypeClass().isPrimitive()
+				? new DefaultValueAssembler<>( javaType )
+				: new NullValueAssembler<>( javaType );
 	}
 
 	private static boolean hasCascadeRefresh(EntityValuedModelPart referencedModelPart) {
@@ -1791,6 +1805,7 @@ public class EntityInitializerImpl
 		if ( data.concreteDescriptor.canWriteToCache()
 				// No need to put into the entity cache if this is coming from the query cache already
 				&& !data.getRowProcessingState().isQueryCacheHit()
+				&& !session.isRootTenant()
 				&& session.getCacheMode().isPutEnabled()
 				// Don't cache temporal snapshots in the 2LC
 				&& ( data.entityKey == null || !data.entityKey.isTemporal() ) ) {

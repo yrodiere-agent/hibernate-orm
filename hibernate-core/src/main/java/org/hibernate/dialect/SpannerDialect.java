@@ -251,7 +251,7 @@ public class SpannerDialect extends Dialect {
 		ddlTypeRegistry.addDescriptor(
 				CapacityDependentDdlType.builder(
 						VARCHAR,
-						columnType( VARCHAR ),
+						columnType( LONG32VARCHAR ),
 						castType( VARCHAR ),
 						castType( VARCHAR ),
 						this
@@ -262,7 +262,7 @@ public class SpannerDialect extends Dialect {
 		ddlTypeRegistry.addDescriptor(
 				CapacityDependentDdlType.builder(
 						NVARCHAR,
-						columnType( NVARCHAR ),
+						columnType( LONG32NVARCHAR ),
 						castType( NVARCHAR ),
 						castType( NVARCHAR ),
 						this
@@ -273,7 +273,7 @@ public class SpannerDialect extends Dialect {
 		ddlTypeRegistry.addDescriptor(
 				CapacityDependentDdlType.builder(
 						VARBINARY,
-						columnType( VARBINARY ),
+						columnType( LONG32VARBINARY ),
 						castType( VARBINARY ),
 						castType( VARBINARY ),
 						this
@@ -763,25 +763,28 @@ public class SpannerDialect extends Dialect {
 		// Spanner uses backslash escaping, so escape single quotes and backslashes with \
 		// We also explicitly escape newlines (\n) because Spanner forbids raw line breaks
 		// inside standard quoted strings
-		StringBuilder builder = new StringBuilder( literal.length() + 2 );
-		builder.append( '\'' );
+		appender.append( '\'' );
+		appendLiteralContent( appender, literal );
+		appender.append( '\'' );
+	}
+
+	@Override
+	public void appendLiteralContent(SqlAppender appender, String literal) {
 		for ( int i = 0; i < literal.length(); i++ ) {
 			final char c = literal.charAt( i );
 			switch ( c ) {
 				case '\'':
 				case '\\':
-					builder.append( '\\' );
-					builder.append( c );
+					appender.append( '\\' );
+					appender.append( c );
 					break;
 				case '\n':
-					builder.append( "\\n" );
+					appender.append( "\\n" );
 					break;
 				default:
-					builder.append( c );
+					appender.append( c );
 			}
 		}
-		builder.append( '\'' );
-		appender.appendSql( builder.toString() );
 	}
 
 	@Override

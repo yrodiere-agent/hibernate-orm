@@ -31,6 +31,7 @@ import org.hibernate.MappingException;
 import org.hibernate.NonUniqueObjectException;
 import org.hibernate.bytecode.enhance.spi.interceptor.BytecodeLazyAttributeInterceptor;
 import org.hibernate.bytecode.enhance.spi.interceptor.EnhancementAsProxyLazinessInterceptor;
+import org.hibernate.bytecode.enhance.spi.interceptor.LazyAttributeLoadingInterceptor;
 import org.hibernate.collection.spi.PersistentCollection;
 import org.hibernate.engine.spi.AssociationKey;
 import org.hibernate.engine.spi.BatchFetchQueue;
@@ -260,6 +261,7 @@ class StatefulPersistenceContext implements PersistenceContext {
 		arrayHolders = null;
 		entitiesByKey = null;
 		entitiesByUniqueKey = null;
+		newEntityHolder = null;
 		entityEntryContext.clear();
 		parentsByChild = null;
 		entitySnapshotsByKey = null;
@@ -1043,14 +1045,9 @@ class StatefulPersistenceContext implements PersistenceContext {
 											+ oldCollection.getRole() );
 		}
 		assert !collection.isDirectlyAccessible();
-		final var oldEntry = collectionEntries.remove( oldCollection.$$_hibernate_getInstanceId(), oldCollection );
-		final var entry =
-				oldEntry.getLoadedPersister() != null
-						// This is an already existing/loaded collection so ensure the loadedPersister is initialized
-						? new CollectionEntry( collection, session.getFactory() )
-						// A newly wrapped collection
-						: new CollectionEntry( persister, collection );
-		entry.setReadOnly( oldEntry.isReadOnly(), collection );
+		// This is the same collection with a different wrapper, not a new collection.
+		// Retain its snapshot, loaded key, read-only status, and merge/flush bookkeeping.
+		final var entry = collectionEntries.remove( oldCollection.$$_hibernate_getInstanceId(), oldCollection );
 		putCollectionEntry( collection, entry );
 		final Object key = collection.getKey();
 		if ( key != null ) {
@@ -1823,6 +1820,7 @@ class StatefulPersistenceContext implements PersistenceContext {
 			stream.writeObject( holder.entity );
 			stream.writeObject( holder.proxy );
 			stream.writeObject( holder.state );
+			writeLazyAttributeInterceptorState( holder, stream );
 		} );
 		writeMapToStream(
 				collectionsByKey,
@@ -1886,6 +1884,24 @@ class StatefulPersistenceContext implements PersistenceContext {
 			PERSISTENCE_CONTEXT_LOGGER.startingSerializationOfEntries( size, keysName );
 			for ( E entry : collection ) {
 				serializer.serialize( entry, oos );
+			}
+		}
+	}
+
+	private static void writeLazyAttributeInterceptorState(EntityHolderImpl holder, ObjectOutputStream stream)
+			throws IOException {
+		final var enhancementMetadata = holder.descriptor.getBytecodeEnhancementMetadata();
+		if ( enhancementMetadata.isEnhancedForLazyLoading() ) {
+			if ( holder.state != EntityHolderState.ENHANCED_PROXY ) {
+				if ( isPersistentAttributeInterceptable( holder.entity )
+						&& asPersistentAttributeInterceptable( holder.entity ).$$_hibernate_getInterceptor()
+								instanceof LazyAttributeLoadingInterceptor interceptor ) {
+					stream.writeBoolean( true );
+					interceptor.serialize( stream );
+				}
+				else {
+					stream.writeBoolean( false );
+				}
 			}
 		}
 	}
@@ -1970,6 +1986,28 @@ class StatefulPersistenceContext implements PersistenceContext {
 							// otherwise, the proxy was pruned during the serialization process
 							if ( traceEnabled ) {
 								PERSISTENCE_CONTEXT_LOGGER.encounteredPrunedProxy();
+							}
+						}
+					}
+					final var enhancementMetadata = persister.getBytecodeEnhancementMetadata();
+					if ( enhancementMetadata.isEnhancedForLazyLoading() ) {
+						if ( state == EntityHolderState.ENHANCED_PROXY ) {
+							if ( isPersistentAttributeInterceptable( entity ) ) {
+								enhancementMetadata.injectEnhancedEntityAsProxyInterceptor( entity, entityKey,
+										session );
+							}
+						}
+						else {
+							final var interceptor = ois.readBoolean()
+									? LazyAttributeLoadingInterceptor.deserialize( ois, holder, session )
+									: null;
+							if ( isPersistentAttributeInterceptable( entity ) ) {
+								if ( interceptor != null ) {
+									enhancementMetadata.injectInterceptor( entity, interceptor, session );
+								}
+								else {
+									enhancementMetadata.injectInterceptor( entity, entityKey.getIdentifier(), session );
+								}
 							}
 						}
 					}

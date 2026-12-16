@@ -876,6 +876,7 @@ public class ToOneAttributeMapping
 		// Otherwise we need to join to the associated entity table(s)
 		final boolean forceJoin = hasNotFoundAction()
 				|| entityMappingType.getSoftDeleteMapping() != null
+				|| entityMappingType.hasWhereRestrictions()
 				|| cardinality == ONE_TO_ONE && isNullable();
 		canUseParentTableGroup = ! forceJoin
 				&& sideNature == ForeignKeyDescriptor.Nature.KEY
@@ -919,11 +920,13 @@ public class ToOneAttributeMapping
 
 	@Override
 	public ForeignKeyDescriptor.Nature getSideNature() {
+		checkIsReady();
 		return sideNature;
 	}
 
 	@Override
 	public boolean isReferenceToPrimaryKey() {
+		checkIsReady();
 		return foreignKeyDescriptor.getSide( sideNature.inverse() ).getModelPart().isEntityIdentifierMapping();
 	}
 
@@ -980,6 +983,7 @@ public class ToOneAttributeMapping
 
 	@Override
 	public ModelPart findSubPart(String name, EntityMappingType targetType) {
+		checkIsReady();
 		// Prefer resolving the key part of the foreign key rather than the target part if possible
 		// This way, we don't have to register table groups the target entity type
 		if ( canUseParentTableGroup && targetKeyPropertyNames.contains( name ) ) {
@@ -1315,7 +1319,7 @@ public class ToOneAttributeMapping
 		FetchParent realFetchParent = fetchParent;
 		// Traverse up the embeddable fetches
 		while ( realFetchParent.getNavigablePath() != parentNavigablePath ) {
-			realFetchParent = ( (Fetch) fetchParent ).getFetchParent();
+			realFetchParent = ( (Fetch) realFetchParent ).getFetchParent();
 		}
 		if ( parentNavigablePath.getParent() == null ) {
 			referencedNavigablePath = parentNavigablePath;
@@ -1907,6 +1911,10 @@ public class ToOneAttributeMapping
 				SqlAstJoinType.LEFT
 		);
 		if ( compatibleTableGroup != null ) {
+			creationState.getSqlAstCreationState().getFromClauseAccess().registerTableGroup(
+					fetchablePath,
+					compatibleTableGroup
+			);
 			return compatibleTableGroup;
 		}
 		// We have to create the table group that points to the target so that table reference resolving works
@@ -2199,10 +2207,12 @@ public class ToOneAttributeMapping
 					if ( sideNature == ForeignKeyDescriptor.Nature.TARGET ) {
 						targetTableReference = lhsTableReference;
 						keyTableReference = tableGroup.resolveTableReference( foreignKeyDescriptor.getKeyTable() );
+						registerJoinedTableEntityNameUsage( lazyTableGroup, foreignKeyDescriptor.getKeyTable(), creationState );
 					}
 					else {
 						targetTableReference = tableGroup.resolveTableReference( foreignKeyDescriptor.getTargetTable() );
 						keyTableReference = lhsTableReference;
+						registerJoinedTableEntityNameUsage( lazyTableGroup, foreignKeyDescriptor.getTargetTable(), creationState );
 					}
 
 					join.applyPredicate( foreignKeyDescriptor.generateJoinPredicate(
@@ -2217,7 +2227,7 @@ public class ToOneAttributeMapping
 					if ( associatedEntityMappingType.getEntityPersister().hasFilterForLoadByKey() ) {
 						associatedEntityMappingType.applyBaseRestrictions(
 								join::applyPredicate,
-								tableGroup,
+								lazyTableGroup,
 								true,
 								creationState.getLoadQueryInfluencers().getEnabledFilters(),
 								creationState.applyOnlyLoadByKeyFilters(),
@@ -2227,7 +2237,7 @@ public class ToOneAttributeMapping
 					}
 					associatedEntityMappingType.applyWhereRestrictions(
 							join::applyPredicate,
-							tableGroup,
+							lazyTableGroup,
 							true,
 							creationState
 					);
@@ -2251,6 +2261,40 @@ public class ToOneAttributeMapping
 		);
 
 		return join;
+	}
+
+	/**
+	 * The foreign key of an association may target a column of a superclass table of a
+	 * {@linkplain jakarta.persistence.InheritanceType#JOINED joined} hierarchy, in which case the join
+	 * predicate qualifies that column with the superclass table. That table is reached through a table
+	 * reference join, which subclass pruning would otherwise remove, leaving the predicate with an
+	 * undeclared alias. Register an {@link EntityNameUse#EXPRESSION} for the entity mapping that table so
+	 * the join is retained.
+	 * <p>
+	 * Nothing is registered when the predicate refers to the associated entity's own table: that is the
+	 * table group's primary table reference, which is never pruned. Registering a use for it would be
+	 * pointless and harmful, since it would suppress narrowing to a concrete subtype.
+	 */
+	private void registerJoinedTableEntityNameUsage(
+			TableGroup tableGroup,
+			String tableExpression,
+			SqlAstCreationState creationState) {
+		final var associatedEntityMappingType = getAssociatedEntityMappingType();
+		if ( tableExpression.equals( associatedEntityMappingType.getEntityPersister().getTableName() ) ) {
+			return;
+		}
+		var superMappingType = associatedEntityMappingType.getSuperMappingType();
+		while ( superMappingType != null ) {
+			if ( tableExpression.equals( superMappingType.getEntityPersister().getTableName() ) ) {
+				creationState.registerEntityNameUsage(
+						tableGroup,
+						EntityNameUse.EXPRESSION,
+						superMappingType.getEntityName()
+				);
+				return;
+			}
+			superMappingType = superMappingType.getSuperMappingType();
+		}
 	}
 
 	@Override
@@ -2514,6 +2558,7 @@ public class ToOneAttributeMapping
 
 	@Override
 	public ModelPart getKeyTargetMatchPart() {
+		checkIsReady();
 		return foreignKeyDescriptor.getPart( sideNature );
 	}
 
@@ -2587,6 +2632,7 @@ public class ToOneAttributeMapping
 
 	@Override
 	public int forEachSelectable(int offset, SelectableConsumer consumer) {
+		checkIsReady();
 		return sideNature == ForeignKeyDescriptor.Nature.KEY
 				? foreignKeyDescriptor.visitKeySelectables( offset, consumer )
 				: 0;
@@ -2620,6 +2666,7 @@ public class ToOneAttributeMapping
 
 	@Override
 	public String getContainingTableExpression() {
+		checkIsReady();
 		return sideNature == ForeignKeyDescriptor.Nature.KEY
 				? foreignKeyDescriptor.getKeyTable()
 				: foreignKeyDescriptor.getTargetTable();
@@ -2627,9 +2674,21 @@ public class ToOneAttributeMapping
 
 	@Override
 	public int getJdbcTypeCount() {
+		checkIsReady();
 		return sideNature == ForeignKeyDescriptor.Nature.KEY
 				? foreignKeyDescriptor.getJdbcTypeCount()
 				: 0;
+	}
+
+	private void checkIsReady() {
+		if ( sideNature == null ) {
+			// This is expected to happen when processing a
+			// PostInitCallbackEntry because the callbacks
+			// are not ordered. The exception is caught in
+			// MappingModelCreationProcess.executePostInitCallbacks()
+			// and the callback is re-queued.
+			throw new IllegalStateException( "Not yet ready" );
+		}
 	}
 
 	@Override

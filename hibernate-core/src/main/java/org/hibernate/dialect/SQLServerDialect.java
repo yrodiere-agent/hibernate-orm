@@ -81,6 +81,7 @@ import org.hibernate.tool.schema.internal.StandardTableExporter;
 import org.hibernate.tool.schema.spi.Exporter;
 import org.hibernate.type.StandardBasicTypes;
 import org.hibernate.type.descriptor.java.JavaType;
+import org.hibernate.type.descriptor.jdbc.ArrayJdbcType;
 import org.hibernate.type.descriptor.jdbc.JdbcType;
 import org.hibernate.type.descriptor.jdbc.TimestampUtcAsJdbcTimestampJdbcType;
 import org.hibernate.type.descriptor.jdbc.TinyIntAsSmallIntJdbcType;
@@ -166,7 +167,10 @@ public class SQLServerDialect extends AbstractTransactSQLDialect {
 				Integer precision,
 				Integer scale,
 				Long length) {
-			return switch ( jdbcType.getDdlTypeCode() ) {
+			final JdbcType elementJdbcType = jdbcType instanceof ArrayJdbcType arrayJdbcType
+				? arrayJdbcType.getElementJdbcType()
+				: jdbcType;
+			return switch ( elementJdbcType.getDdlTypeCode() ) {
 				case BLOB, CLOB, NCLOB ->
 						super.resolveSize( jdbcType, javaType, precision, scale,
 								length == null ? getDefaultLobLength() : length );
@@ -570,6 +574,9 @@ public class SQLServerDialect extends AbstractTransactSQLDialect {
 					return "format(?1,'hh\\:mm\\:ss')";
 			}
 		}
+		else if ( to == CastType.JSON ) {
+			return "json_query(cast(?1 as nvarchar(max)))";
+		}
 		return super.castPattern( from, to );
 	}
 
@@ -862,6 +869,16 @@ public class SQLServerDialect extends AbstractTransactSQLDialect {
 	@Override
 	public int getDefaultTimestampPrecision() {
 		return 7;
+	}
+
+	@Override
+	public int getMaxTimestampPrecision() {
+		return 7;
+	}
+
+	@Override
+	public boolean roundsToMaxPrecisionFirst() {
+		return true;
 	}
 
 	/**

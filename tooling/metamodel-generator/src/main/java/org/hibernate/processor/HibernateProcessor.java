@@ -5,6 +5,7 @@
 package org.hibernate.processor;
 
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.hibernate.Incubating;
 import org.hibernate.processor.annotation.AnnotationMetaEntity;
 import org.hibernate.processor.annotation.AnnotationMetaPackage;
 import org.hibernate.processor.annotation.NonManagedMetamodel;
@@ -55,6 +56,8 @@ import static org.hibernate.processor.HibernateProcessor.ADD_GENERATED_ANNOTATIO
 import static org.hibernate.processor.HibernateProcessor.ADD_GENERATION_DATE;
 import static org.hibernate.processor.HibernateProcessor.ADD_SUPPRESS_WARNINGS_ANNOTATION;
 import static org.hibernate.processor.HibernateProcessor.DEBUG_OPTION;
+import static org.hibernate.processor.HibernateProcessor.DIALECT_DATABASE_VERSION_OPTION;
+import static org.hibernate.processor.HibernateProcessor.DIALECT_OPTION;
 import static org.hibernate.processor.HibernateProcessor.EXCLUDE;
 import static org.hibernate.processor.HibernateProcessor.FULLY_ANNOTATION_CONFIGURED_OPTION;
 import static org.hibernate.processor.HibernateProcessor.INCLUDE;
@@ -134,7 +137,9 @@ import static org.hibernate.processor.util.TypeUtils.isMemberType;
 		SUPPRESS_JAKARTA_DATA_METAMODEL,
 		INCLUDE, EXCLUDE,
 		INDEX,
-		JAKARTA_DATA_SORT_COMPLIANCE
+		JAKARTA_DATA_SORT_COMPLIANCE,
+		DIALECT_OPTION,
+		DIALECT_DATABASE_VERSION_OPTION
 })
 public class HibernateProcessor extends AbstractProcessor {
 
@@ -157,6 +162,18 @@ public class HibernateProcessor extends AbstractProcessor {
 	 * Controls whether the processor should consider XML files
 	 */
 	public static final String FULLY_ANNOTATION_CONFIGURED_OPTION = "fullyAnnotationConfigured";
+
+	/**
+	 * The default dialect class to use for any HQL validation.
+	 */
+	@Incubating
+	public static final String DIALECT_OPTION = "dialect";
+
+	/**
+	 * The database version string to use for the default dialect class.
+	 */
+	@Incubating
+	public static final String DIALECT_DATABASE_VERSION_OPTION = "dialectDatabaseVersion";
 
 	/**
 	 * Controls whether the processor should only load XML files when there have been changes
@@ -193,6 +210,7 @@ public class HibernateProcessor extends AbstractProcessor {
 	 * {@code jakarta.data.Sort} types with a null type argument, which
 	 * the Jakarta Data specification allows.
 	 */
+	@Incubating
 	public static final String JAKARTA_DATA_SORT_COMPLIANCE = "jakartaDataSortCompliance";
 
 
@@ -218,6 +236,7 @@ public class HibernateProcessor extends AbstractProcessor {
 	 * index is created. The index is used to speed up query validation
 	 * for faster compilation times.
 	 */
+	@Incubating
 	public static final String INDEX = "index";
 
 	private static final boolean ALLOW_OTHER_PROCESSORS_TO_CLAIM_ANNOTATIONS = false;
@@ -306,7 +325,7 @@ public class HibernateProcessor extends AbstractProcessor {
 		context.setAddInjectAnnotation( packagePresent(jakartaInjectPackage) );
 		context.setAddNonnullAnnotation( packagePresent(jakartaAnnotationPackage) );
 		context.setAddGeneratedAnnotation( packagePresent(jakartaAnnotationPackage) );
-		context.setAddDependentAnnotation( packagePresent(jakartaContextPackage) );
+		context.setCdiAvailable( packagePresent(jakartaContextPackage) );
 		context.setAddTransactionScopedAnnotation( packagePresent(jakartaTransactionPackage) );
 		context.setDataEventPackageAvailable( packagePresent(dataEventPackage) );
 		context.setQuarkusInjection( packagePresent(quarkusOrmPackage) || packagePresent(quarkusReactivePackage) );

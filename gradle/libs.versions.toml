@@ -4,10 +4,11 @@
 antlr = "4.13.2"
 # WARNING: When upgrading to a version of bytebuddy that supports a new bytecode version,
 # make sure to remove the now unnecessary net.bytebuddy.experimental=true in relevant CI jobs (Jenkinsfile).
-byteBuddy = "1.18.8"
+# See ByteBuddyExperimentalJdkFlagTest: CI will fail if you forget.
+byteBuddy = "1.18.14"
 checkerFramework = "3.53.1"
 geolatte = "1.11"
-hibernateModels = "1.1.1"
+hibernateModels = "1.1.2"
 jandex = "3.3.2"
 jackson = "2.19.4"
 jackson3 = "3.0.3"
@@ -19,7 +20,7 @@ hikaricp = "7.0.2"
 jcache = "1.1.1"
 ehcache = "3.11.1"
 micrometer = "1.16.0"
-ant = "1.10.15"
+ant = "1.10.18"
 graalvm = "22.2.0"
 commonsCollections = "4.5.0"
 freemarker = "2.3.34"
@@ -57,7 +58,6 @@ byteman = "4.0.24"
 jbossJta = "7.3.3.Final"
 jbossTxSpi = "8.0.0.Final"
 log4j = "2.25.4"
-logBackClassic = "1.5.18"
 mockito = "5.20.0"
 shrinkwrap = "1.2.6"
 shrinkwrapDescriptors = "2.0.0"
@@ -194,7 +194,7 @@ test-assertjCore = { group = "org.assertj", name = "assertj-core", version.ref =
 test-assertjApi = { group = "org.assertj", name = "assertj-core-api", version.ref = "assertj" }
 test-hamcrest = { group = "org.hamcrest", name = "hamcrest", version.ref = "hamcrest" }
 test-log4j2 = { group = "org.apache.logging.log4j", name = "log4j-core", version.ref = "log4j" }
-test-logbackClassic = { group = "ch.qos.logback", name = "logback-classic", version.ref = "logBackClassic" }
+test-log4j2Slf4j = { group = "org.apache.logging.log4j", name = "log4j-slf4j2-impl", version.ref = "log4j" }
 test-shrinkwrap = { group = "org.jboss.shrinkwrap", name = "shrinkwrap-impl-base", version.ref = "shrinkwrap" }
 test-shrinkwrapDescriptors = { group = "org.jboss.shrinkwrap.descriptors", name = "shrinkwrap-descriptors-impl-javaee", version.ref = "shrinkwrapDescriptors" }
 test-bytemanBmunit = { group = "org.jboss.byteman", name = "byteman-bmunit", version.ref = "byteman" }

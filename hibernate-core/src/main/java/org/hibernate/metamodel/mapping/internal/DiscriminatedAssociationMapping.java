@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import jakarta.annotation.Nullable;
 import org.hibernate.engine.FetchStyle;
 import org.hibernate.engine.FetchTiming;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
@@ -33,7 +34,6 @@ import org.hibernate.sql.ast.spi.FromClauseAccess;
 import org.hibernate.sql.ast.tree.from.TableGroup;
 import org.hibernate.sql.ast.tree.from.TableGroupJoin;
 import org.hibernate.sql.ast.tree.from.TableReference;
-import org.hibernate.sql.ast.tree.from.TableGroupJoinProducer;
 import org.hibernate.sql.ast.tree.from.StandardVirtualTableGroup;
 import org.hibernate.sql.ast.tree.expression.ColumnReference;
 import org.hibernate.sql.ast.tree.expression.QueryLiteral;
@@ -97,6 +97,7 @@ public class DiscriminatedAssociationMapping implements MappingType, FetchOption
 						? getSelectablePath( declaringModelPart.asAttributeMapping().getDeclaringType() )
 						: null;
 
+		final var metaSize = metaColumn.getColumnSize( creationContext.getDialect(), creationContext.getMetadata() );
 		final var metaType = (MetaType) anyType.getDiscriminatorType();
 		final var discriminatorPart = new AnyDiscriminatorPart(
 				containerRole.append( AnyDiscriminatorPart.ROLE_NAME ),
@@ -108,10 +109,10 @@ public class DiscriminatedAssociationMapping implements MappingType, FetchOption
 						: new SelectablePath( metaColumn.getQuotedName( dialect ) ),
 				metaColumn.getCustomReadExpression(),
 				metaColumn.getCustomWriteExpression(),
-				metaColumn.getLength(),
-				metaColumn.getArrayLength(),
-				metaColumn.getPrecision(),
-				metaColumn.getScale(),
+				metaSize.getLength(),
+				metaSize.getArrayLength(),
+				metaSize.getPrecision(),
+				metaSize.getScale(),
 				bootValueMapping.isColumnInsertable( 0 ),
 				bootValueMapping.isColumnUpdateable( 0 ),
 				bootValueMapping.isPartitionKey(),
@@ -122,6 +123,7 @@ public class DiscriminatedAssociationMapping implements MappingType, FetchOption
 		);
 
 
+		final var keySize = keyColumn.getColumnSize( creationContext.getDialect(), creationContext.getMetadata() );
 		final var keyType = (BasicType<?>) anyType.getIdentifierType();
 		final var keyPart = new AnyKeyPart(
 				containerRole.append( AnyKeyPart.KEY_NAME ),
@@ -133,10 +135,10 @@ public class DiscriminatedAssociationMapping implements MappingType, FetchOption
 						: new SelectablePath( keyColumn.getQuotedName( dialect ) ),
 				keyColumn.getCustomReadExpression(),
 				keyColumn.getCustomWriteExpression(),
-				keyColumn.getLength(),
-				keyColumn.getArrayLength(),
-				keyColumn.getPrecision(),
-				keyColumn.getScale(),
+				keySize.getLength(),
+				keySize.getArrayLength(),
+				keySize.getPrecision(),
+				keySize.getScale(),
 				bootValueMapping.isNullable(),
 				bootValueMapping.isColumnInsertable( 1 ),
 				bootValueMapping.isColumnUpdateable( 1 ),
@@ -369,6 +371,9 @@ public class DiscriminatedAssociationMapping implements MappingType, FetchOption
 			FetchTiming fetchTiming,
 			DomainResultCreationState creationState) {
 		if ( creationState.isAssociationKeyVisited( getAssociationKey() ) ) {
+			final var parentTableGroup = creationState.getSqlAstCreationState().getFromClauseAccess()
+					.getTableGroup( fetchParent.getNavigablePath() );
+			createTableGroupForDelayedFetch( fetchablePath, parentTableGroup, null, creationState );
 			return new DiscriminatedEntityFetch(
 					fetchablePath,
 					baseAssociationJtd,
@@ -413,24 +418,25 @@ public class DiscriminatedAssociationMapping implements MappingType, FetchOption
 			Consumer<Predicate> predicateConsumer,
 			org.hibernate.sql.ast.spi.SqlAstCreationState creationState) {
 		final var virtualTableGroup = new StandardVirtualTableGroup( navigablePath, modelPart, lhs, fetched );
-		final var valueDetails = getMappedEntityValueDetails();
-		final SqlAstJoinType effectiveJoinType =
-				valueDetails.size() == 1 && requestedJoinType == SqlAstJoinType.INNER
-						? SqlAstJoinType.INNER
-						: SqlAstJoinType.LEFT;
+		if ( fetched || requestedJoinType != null ) {
+			final var valueDetails = getMappedEntityValueDetails();
+			final SqlAstJoinType effectiveJoinType =
+					valueDetails.size() == 1 && requestedJoinType == SqlAstJoinType.INNER
+							? SqlAstJoinType.INNER
+							: SqlAstJoinType.LEFT;
 
-		for ( DiscriminatorValueDetails valueDetail : valueDetails ) {
-			addConcreteEntityTableGroupJoin(
-					virtualTableGroup,
-					lhs,
-					navigablePath,
-					valueDetail,
-					effectiveJoinType,
-					predicateConsumer,
-					creationState
-			);
+			for ( DiscriminatorValueDetails valueDetail : valueDetails ) {
+				addConcreteEntityTableGroupJoin(
+						virtualTableGroup,
+						lhs,
+						navigablePath,
+						valueDetail,
+						effectiveJoinType,
+						predicateConsumer,
+						creationState
+				);
+			}
 		}
-
 		return virtualTableGroup;
 	}
 
@@ -561,7 +567,7 @@ public class DiscriminatedAssociationMapping implements MappingType, FetchOption
 				fetchablePath,
 				navigablePath -> {
 					final TableGroup parentTableGroup = fromClauseAccess.getTableGroup( fetchParent.getNavigablePath() );
-					final TableGroupJoin tableGroupJoin = ( (TableGroupJoinProducer) modelPart ).createTableGroupJoin(
+					final TableGroupJoin tableGroupJoin = modelPart.createTableGroupJoin(
 							navigablePath,
 							parentTableGroup,
 							resultVariable,
@@ -601,6 +607,9 @@ public class DiscriminatedAssociationMapping implements MappingType, FetchOption
 					creationState
 			);
 		}
+		final var parentTableGroup = creationState.getSqlAstCreationState().getFromClauseAccess()
+				.getTableGroup( fetchParent.getNavigablePath() );
+		createTableGroupForDelayedFetch( fetchablePath, parentTableGroup, null, creationState );
 		return new DiscriminatedEntityFetch(
 				fetchablePath,
 				baseAssociationJtd,
@@ -609,6 +618,40 @@ public class DiscriminatedAssociationMapping implements MappingType, FetchOption
 				fetchParent,
 				creationState
 		);
+	}
+
+	private TableGroup createTableGroupForDelayedFetch(
+			NavigablePath fetchablePath,
+			TableGroup parentTableGroup,
+			@Nullable String resultVariable,
+			DomainResultCreationState creationState) {
+		// Check if we can reuse a table group join of the parent
+		final var compatibleTableGroup = parentTableGroup.findCompatibleJoinedGroup(
+				modelPart,
+				SqlAstJoinType.LEFT
+		);
+		if ( compatibleTableGroup != null ) {
+			creationState.getSqlAstCreationState().getFromClauseAccess().registerTableGroup(
+					fetchablePath,
+					compatibleTableGroup
+			);
+			return compatibleTableGroup;
+		}
+		// We have to create the table group that points to the target so that table reference resolving works
+		final var tableGroupJoin = modelPart.createTableGroupJoin(
+				fetchablePath,
+				parentTableGroup,
+				resultVariable,
+				null,
+				null,
+				false,
+				false,
+				creationState.getSqlAstCreationState()
+		);
+		parentTableGroup.addTableGroupJoin( tableGroupJoin );
+		creationState.getSqlAstCreationState().getFromClauseAccess()
+				.registerTableGroup( fetchablePath, tableGroupJoin.getJoinedGroup() );
+		return tableGroupJoin.getJoinedGroup();
 	}
 
 	public <T> DomainResult<T> createDomainResult(

@@ -27,6 +27,7 @@ import org.hibernate.cache.spi.access.NaturalIdDataAccess;
 import org.hibernate.cache.spi.entry.CacheEntry;
 import org.hibernate.cache.spi.entry.CacheEntryStructure;
 import org.hibernate.engine.spi.CascadeStyle;
+import org.hibernate.engine.spi.CascadeStyles;
 import org.hibernate.engine.spi.EntityEntryFactory;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SessionImplementor;
@@ -39,6 +40,7 @@ import org.hibernate.generator.Generator;
 import org.hibernate.generator.internal.VersionGeneration;
 import org.hibernate.generator.values.GeneratedValues;
 import org.hibernate.id.IdentifierGenerator;
+import org.hibernate.loader.ast.internal.TenantIdLoader;
 import org.hibernate.persister.filter.FilterAliasGenerator;
 import org.hibernate.persister.filter.internal.TableGroupFilterAliasGenerator;
 import org.hibernate.loader.ast.spi.MultiIdLoadOptions;
@@ -904,6 +906,15 @@ public interface EntityPersister extends EntityMappingType, EntityMutationTarget
 	CascadeStyle[] getPropertyCascadeStyles();
 
 	/**
+	 * Get the cascade style of the identifier property, or
+	 * {@link CascadeStyles#NONE NONE}
+	 * if the identifier has no cascading.
+	 */
+	default CascadeStyle getIdentifierCascadeStyle() {
+		return CascadeStyles.NONE;
+	}
+
+	/**
 	 * Get the identifier type
 	 */
 	Type getIdentifierType();
@@ -986,6 +997,10 @@ public interface EntityPersister extends EntityMappingType, EntityMutationTarget
 	 * @return null if there is no row in the database
 	 */
 	Object[] getDatabaseSnapshot(Object id, SharedSessionContractImplementor session) throws HibernateException;
+
+	default TenantIdLoader getTenantIdLoader() {
+		return null;
+	}
 
 	Object getIdByUniqueKey(Object key, String uniquePropertyName, SharedSessionContractImplementor session);
 

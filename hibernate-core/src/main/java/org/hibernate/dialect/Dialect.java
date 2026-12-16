@@ -157,8 +157,10 @@ import org.hibernate.tool.schema.spi.TableMigrator;
 import org.hibernate.type.SqlTypes;
 import org.hibernate.type.StandardBasicTypes;
 import org.hibernate.type.descriptor.WrapperOptions;
+import org.hibernate.type.descriptor.java.BasicPluralJavaType;
 import org.hibernate.type.descriptor.java.JavaType;
 import org.hibernate.type.descriptor.java.PrimitiveByteArrayJavaType;
+import org.hibernate.type.descriptor.jdbc.ArrayJdbcType;
 import org.hibernate.type.descriptor.jdbc.ArrayJdbcTypeConstructor;
 import org.hibernate.type.descriptor.jdbc.BlobJdbcType;
 import org.hibernate.type.descriptor.jdbc.ClobJdbcType;
@@ -214,7 +216,6 @@ import java.util.TimeZone;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
-import static java.lang.Math.ceil;
 import static java.lang.Math.log;
 import static java.lang.String.join;
 import static org.hibernate.cfg.AvailableSettings.NON_CONTEXTUAL_LOB_CREATION;
@@ -5248,6 +5249,16 @@ public abstract class Dialect implements ConversionContext, TypeContributor, Fun
 		appender.appendSingleQuoteEscapedString( literal );
 	}
 
+	/// Append the escaped content of a SQL string literal, without the enclosing quotes.
+	///
+	/// The caller is responsible for rendering the enclosing quotes.
+	/// Implementations must apply the same escaping rules as [#appendLiteral(SqlAppender, String)].
+	public void appendLiteralContent(SqlAppender appender, String literal) {
+		final StringBuilder sb = new StringBuilder( literal.length() );
+		QuotingHelper.appendSingleQuoteEscapedStringContent( sb, literal );
+		appender.appendSql( sb.toString() );
+	}
+
 	/**
 	 * Append a binary literal to the given {@link SqlAppender}.
 	 */
@@ -5585,6 +5596,13 @@ public abstract class Dialect implements ConversionContext, TypeContributor, Fun
 	}
 
 	/**
+	 * Return the maximum number of decimal fractional-second timestamp digits.
+	 */
+	public int getMaxTimestampPrecision() {
+		return 6;
+	}
+
+	/**
 	 * This is the default scale for a generated column of type
 	 * {@link SqlTypes#INTERVAL_SECOND INTERVAL SECOND} mapped
 	 * to a {@link Duration}.
@@ -5610,6 +5628,14 @@ public abstract class Dialect implements ConversionContext, TypeContributor, Fun
 	 */
 	public boolean doesRoundTemporalOnOverflow() {
 		return true;
+	}
+
+	/**
+	 * Whether reducing temporal precision rounds first to the maximum precision before rounding to the
+	 * actual precision instead of truncating.
+	 */
+	public boolean roundsToMaxPrecisionFirst() {
+		return false;
 	}
 
 	/**
@@ -5967,7 +5993,14 @@ public abstract class Dialect implements ConversionContext, TypeContributor, Fun
 				length = null;
 			}
 
-			switch ( jdbcType.getDdlTypeCode() ) {
+			final JdbcType elementJdbcType = jdbcType instanceof ArrayJdbcType arrayJdbcType
+					? arrayJdbcType.getElementJdbcType()
+					: jdbcType;
+			final JavaType<?> elementJavaType = jdbcType instanceof ArrayJdbcType
+												&& javaType instanceof BasicPluralJavaType<?> pluralJavaType
+					? pluralJavaType.getElementJavaType()
+					: javaType;
+			switch ( elementJdbcType.getDdlTypeCode() ) {
 				case SqlTypes.ARRAY:
 					break;
 				case SqlTypes.BIT:
@@ -5979,27 +6012,21 @@ public abstract class Dialect implements ConversionContext, TypeContributor, Fun
 				case SqlTypes.VARBINARY:
 				case SqlTypes.CLOB:
 				case SqlTypes.BLOB:
-					size.setLength( javaType.getDefaultSqlLength( Dialect.this, jdbcType ) );
+					size.setLength( elementJavaType.getDefaultSqlLength( Dialect.this, elementJdbcType ) );
 					break;
 				case SqlTypes.LONGVARCHAR:
 				case SqlTypes.LONGNVARCHAR:
 				case SqlTypes.LONGVARBINARY:
-					size.setLength( javaType.getLongSqlLength() );
+					size.setLength( elementJavaType.getLongSqlLength() );
 					break;
 				case SqlTypes.FLOAT:
 				case SqlTypes.DOUBLE:
 				case SqlTypes.REAL:
 					// this is almost always the thing we use:
 					length = null;
-					size.setPrecision( javaType.getDefaultSqlPrecision( Dialect.this, jdbcType ) );
+					size.setPrecision( elementJavaType.getDefaultSqlPrecision( Dialect.this, elementJdbcType ) );
 					if ( scale != null && scale != 0 ) {
 						throw new IllegalArgumentException("scale has no meaning for SQL floating point types");
-					}
-					// but if the user explicitly specifies the precision, we need to convert it:
-					if ( precision != null ) {
-						// convert from base 10 (as specified in @Column) to base 2 (as specified by SQL)
-						// using the magic of high school math: log_2(10^n) = n*log_2(10) = n*ln(10)/ln(2)
-						precision = (int) ceil( precision * LOG_BASE2OF10 );
 					}
 					break;
 				case SqlTypes.TIME:
@@ -6009,7 +6036,7 @@ public abstract class Dialect implements ConversionContext, TypeContributor, Fun
 				case SqlTypes.TIMESTAMP_WITH_TIMEZONE:
 				case SqlTypes.TIMESTAMP_UTC:
 					length = null;
-					size.setPrecision( javaType.getDefaultSqlPrecision( Dialect.this, jdbcType ) );
+					size.setPrecision( elementJavaType.getDefaultSqlPrecision( Dialect.this, elementJdbcType ) );
 					if ( scale != null && scale != 0 ) {
 						throw new IllegalArgumentException("scale has no meaning for SQL time or timestamp types");
 					}
@@ -6017,8 +6044,8 @@ public abstract class Dialect implements ConversionContext, TypeContributor, Fun
 				case SqlTypes.NUMERIC:
 				case SqlTypes.DECIMAL:
 				case SqlTypes.INTERVAL_SECOND:
-					size.setPrecision( javaType.getDefaultSqlPrecision( Dialect.this, jdbcType ) );
-					size.setScale( javaType.getDefaultSqlScale( Dialect.this, jdbcType ) );
+					size.setPrecision( elementJavaType.getDefaultSqlPrecision( Dialect.this, elementJdbcType ) );
+					size.setScale( elementJavaType.getDefaultSqlScale( Dialect.this, elementJdbcType ) );
 					break;
 			}
 

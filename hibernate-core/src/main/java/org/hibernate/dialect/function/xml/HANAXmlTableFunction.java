@@ -7,6 +7,7 @@ package org.hibernate.dialect.function.xml;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.hibernate.QueryException;
 import org.hibernate.dialect.Dialect;
+import org.hibernate.dialect.HANADialect;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.metamodel.mapping.EmbeddableValuedModelPart;
 import org.hibernate.metamodel.mapping.EntityMappingType;
@@ -37,6 +38,7 @@ import org.hibernate.sql.ast.spi.FromClauseAccess;
 import org.hibernate.sql.ast.spi.SqlAppender;
 import org.hibernate.sql.ast.tree.SqlAstNode;
 import org.hibernate.sql.ast.tree.cte.CteColumn;
+import org.hibernate.sql.ast.tree.cte.CteMaterialization;
 import org.hibernate.sql.ast.tree.cte.CteStatement;
 import org.hibernate.sql.ast.tree.cte.CteTable;
 import org.hibernate.sql.ast.tree.expression.CastTarget;
@@ -49,10 +51,10 @@ import org.hibernate.sql.ast.tree.expression.XmlTableQueryColumnDefinition;
 import org.hibernate.sql.ast.tree.from.FunctionTableGroup;
 import org.hibernate.sql.ast.tree.from.StandardTableGroup;
 import org.hibernate.sql.ast.tree.from.TableGroup;
-import org.hibernate.sql.ast.tree.from.TableGroupJoin;
 import org.hibernate.sql.ast.tree.from.TableGroupProducer;
 import org.hibernate.sql.ast.tree.predicate.ComparisonPredicate;
 import org.hibernate.sql.ast.tree.predicate.NullnessPredicate;
+import org.hibernate.sql.ast.tree.predicate.PredicateContainer;
 import org.hibernate.sql.ast.tree.select.QuerySpec;
 import org.hibernate.sql.ast.tree.select.SelectStatement;
 import org.hibernate.sql.results.internal.SqlSelectionImpl;
@@ -146,13 +148,19 @@ public class HANAXmlTableFunction extends XmlTableFunction {
 							final TableGroup parentTableGroup = querySpec.getFromClause().queryTableGroups(
 									tg -> tg.findTableGroupJoin( functionTableGroup ) == null ? null : tg
 							);
-							final TableGroupJoin join = parentTableGroup.findTableGroupJoin( functionTableGroup );
+							final PredicateContainer predicateContainer;
+							if ( parentTableGroup != null ) {
+								predicateContainer = parentTableGroup.findTableGroupJoin( functionTableGroup );
+							}
+							else {
+								predicateContainer = querySpec;
+							}
 							final Expression lhs = createExpression( tableQualifier, idColumns );
 							final Expression rhs = createExpression(
 									functionTableGroup.getPrimaryTableReference().getIdentificationVariable(),
 									idColumns
 							);
-							join.applyPredicate( new ComparisonPredicate( lhs, ComparisonOperator.EQUAL, rhs ) );
+							predicateContainer.applyPredicate( new ComparisonPredicate( lhs, ComparisonOperator.EQUAL, rhs ) );
 
 							final String tableName = cteName;
 							final List<CteColumn> cteColumns = List.of(
@@ -179,10 +187,14 @@ public class HANAXmlTableFunction extends XmlTableFunction {
 							// so we must filter them out
 							cteQuery.applyPredicate( new NullnessPredicate( document, true ) );
 							cteQuery.getSelectClause().addSqlSelection( new SqlSelectionImpl( wrapperExpression ) );
-							cteContainer.addCteStatement( new CteStatement(
+							final CteStatement cteStatement = new CteStatement(
 									new CteTable( tableName, cteColumns ),
-									new SelectStatement( cteQuery )
-							) );
+									new SelectStatement( cteQuery ),
+									// We need the CTE to be rendered as such, since we refer to the "table" name,
+									// so we add this hint to prevent inlining
+									CteMaterialization.NOT_MATERIALIZED
+							);
+							cteContainer.addCteStatement( cteStatement );
 							sqlArguments.set( 1, new TableColumnReferenceExpression( document, tableName, idColumns ) );
 							return querySpec;
 						} );
@@ -352,19 +364,19 @@ public class HANAXmlTableFunction extends XmlTableFunction {
 		final Expression documentExpression = arguments.xmlDocument();
 		final String xpath = walker.getLiteralValue( arguments.xpath() );
 		if ( documentExpression instanceof TableColumnReferenceExpression ) {
-			sqlAppender.appendSingleQuoteEscapedString( "/root" + xpath );
+			sqlAppender.appendLiteral( "/root" + xpath );
 		}
 		else {
-			sqlAppender.appendSingleQuoteEscapedString( xpath );
+			sqlAppender.appendLiteral( xpath );
 		}
 		sqlAppender.appendSql( " passing " );
 		// We have to handle the rendering of strings/literals manually here to avoid using nationalized literals,
 		// because HANA doesn't support that syntax in xmltable()
 		if ( documentExpression instanceof Literal literal ) {
-			sqlAppender.appendSingleQuoteEscapedString( (String) literal.getLiteralValue() );
+			sqlAppender.appendLiteral( (String) literal.getLiteralValue() );
 		}
 		else if ( isParameter( documentExpression ) ) {
-			sqlAppender.appendSingleQuoteEscapedString( walker.getLiteralValue( documentExpression ) );
+			sqlAppender.appendLiteral( walker.getLiteralValue( documentExpression ) );
 		}
 		else {
 			documentExpression.accept( walker );
@@ -386,10 +398,15 @@ public class HANAXmlTableFunction extends XmlTableFunction {
 
 	@Override
 	protected String determineColumnType(CastTarget castTarget, SqlAstTranslator<?> walker) {
-		return xmlValueReturningType( castTarget, super.determineColumnType( castTarget, walker ) );
+		return xmlValueReturningType( castTarget, super.determineColumnType( castTarget, walker ), isCloud( walker ) );
 	}
 
-	public static String xmlValueReturningType(SqlTypedMapping column, String columnDefinition) {
+	private static boolean isCloud(SqlAstTranslator<?> translator) {
+		return translator.getSessionFactory().getJdbcServices().getDialect() instanceof HANADialect hanaDialect
+			&& hanaDialect.isCloud();
+	}
+
+	public static String xmlValueReturningType(SqlTypedMapping column, String columnDefinition, boolean isCloud) {
 		final int parenthesisIndex = columnDefinition.indexOf( '(' );
 		final String baseName = parenthesisIndex == -1
 				? columnDefinition
@@ -404,8 +421,8 @@ public class HANAXmlTableFunction extends XmlTableFunction {
 			// Float is also not supported, but double is
 			case "float" -> "double";
 			// Clobs are also not supported, so use the biggest nvarchar possible
-			case "clob" -> "varchar(" + MEMORY_LIMIT + ")";
-			case "nclob" -> "nvarchar(" + MEMORY_LIMIT + ")";
+			case "clob" -> "varchar(" + (isCloud ? 5000 : MEMORY_LIMIT) + ")";
+			case "nclob" -> "nvarchar(" + (isCloud ? 5000 : MEMORY_LIMIT) + ")";
 			default -> columnDefinition;
 		};
 	}
@@ -424,7 +441,7 @@ public class HANAXmlTableFunction extends XmlTableFunction {
 	protected void renderDefaultExpression(@Nullable Expression expression, SqlAppender sqlAppender, SqlAstTranslator<?> walker) {
 		if ( expression != null ) {
 			sqlAppender.appendSql( " default " );
-			sqlAppender.appendSingleQuoteEscapedString( walker.getLiteralValue( expression ) );
+			sqlAppender.appendLiteral( walker.getLiteralValue( expression ) );
 		}
 	}
 

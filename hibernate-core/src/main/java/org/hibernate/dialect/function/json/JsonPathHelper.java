@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.hibernate.QueryException;
+import org.hibernate.internal.util.StringHelper;
 import org.hibernate.sql.ast.SqlAstTranslator;
 import org.hibernate.sql.ast.spi.SqlAppender;
 import org.hibernate.sql.ast.tree.expression.Expression;
@@ -80,8 +81,13 @@ public class JsonPathHelper {
 			String jsonPath,
 			JsonPathPassingClause passingClause,
 			SqlAstTranslator<?> walker) {
+		// The result is a plain JSON path, not SQL, so no SQL escaping must happen here.
+		// Callers are responsible for rendering the result as SQL string literal.
 		for ( Map.Entry<String, Expression> entry : passingClause.getPassingExpressions().entrySet() ) {
-			jsonPath = jsonPath.replace( "$" + entry.getKey(), walker.getLiteralValue( entry.getValue() ).toString() );
+			jsonPath = jsonPath.replace(
+					"$" + entry.getKey(),
+					String.valueOf( walker.<Object>getLiteralValue( entry.getValue() ) )
+			);
 		}
 		return jsonPath;
 	}
@@ -93,14 +99,14 @@ public class JsonPathHelper {
 			JsonPathPassingClause passingClause,
 			SqlAstTranslator<?> walker) {
 		final String jsonPath = walker.getLiteralValue( jsonPathExpression );
-		final String[] parts = jsonPath.split( "\\$" );
-		sqlAppender.append( '\'' );
-		sqlAppender.append( prefix );
+		final String[] parts = StringHelper.split( "$", jsonPath );
+		sqlAppender.appendSql( '\'' );
+		sqlAppender.appendSql( prefix );
 		final int start;
-		if ( parts[0].isEmpty() ) {
-			start = 2;
-			sqlAppender.append( '$' );
-			sqlAppender.append( parts[1] );
+		if ( jsonPath.charAt( 0 ) == '$' ) {
+			start = 1;
+			sqlAppender.appendSql( '$' );
+			sqlAppender.appendLiteralContent( parts[0] );
 		}
 		else {
 			start = 0;
@@ -114,26 +120,14 @@ public class JsonPathHelper {
 			if ( expression == null ) {
 				throw new QueryException( "JSON path [" + jsonPath + "] uses parameter [" + parameterName + "] that is not passed" );
 			}
-			final Object literalValue = walker.getLiteralValue( expression );
-			if ( literalValue instanceof String string ) {
-				appendLiteral( sqlAppender, 0, string );
-			}
-			else {
-				sqlAppender.appendSql( String.valueOf( literalValue ) );
-			}
-			appendLiteral( sqlAppender, parameterNameEndIndex, part );
+			appendJsonPassingLiteralValue( sqlAppender, walker.getLiteralValue( expression ) );
+			sqlAppender.appendLiteralContent( part.substring( parameterNameEndIndex ) );
 		}
 		sqlAppender.appendSql( '\'' );
 	}
 
-	private static void appendLiteral(SqlAppender sqlAppender, int parameterNameEndIndex, String part) {
-		for ( int j = parameterNameEndIndex; j < part.length(); j++ ) {
-			final char c = part.charAt( j );
-			if ( c == '\'') {
-				sqlAppender.appendSql( '\'' );
-			}
-			sqlAppender.appendSql( c );
-		}
+	public static void appendJsonPassingLiteralValue(SqlAppender sqlAppender, Object literalValue) {
+		sqlAppender.appendLiteralContent( String.valueOf( literalValue ) );
 	}
 
 	private static void appendJsonPathConcatenatedPassingClause(
@@ -144,16 +138,16 @@ public class JsonPathHelper {
 			String concatStart,
 			String concatCombine) {
 		final String jsonPath = walker.getLiteralValue( jsonPathExpression );
-		final String[] parts = jsonPath.split( "\\$" );
-		sqlAppender.append( concatStart );
+		final String[] parts = StringHelper.split( "$", jsonPath );
+		sqlAppender.appendSql( concatStart );
 		final int start;
 		String separator = "(";
-		if ( parts[0].isEmpty() ) {
-			start = 2;
-			sqlAppender.append( separator );
-			sqlAppender.append( "'$'" );
-			sqlAppender.append( concatCombine );
-			sqlAppender.appendSingleQuoteEscapedString( parts[1] );
+		if ( jsonPath.charAt( 0 ) == '$' ) {
+			start = 1;
+			sqlAppender.appendSql( separator );
+			sqlAppender.appendSql( "'$'" );
+			sqlAppender.appendSql( concatCombine );
+			sqlAppender.appendLiteral( parts[0] );
 			separator = concatCombine;
 		}
 		else {
@@ -161,7 +155,7 @@ public class JsonPathHelper {
 		}
 		for ( int i = start; i < parts.length; i++ ) {
 			final String part = parts[i];
-			sqlAppender.append( separator );
+			sqlAppender.appendSql( separator );
 
 			final int parameterNameEndIndex = indexOfNonIdentifier( part, 0 );
 			final String parameterName = part.substring( 0, parameterNameEndIndex );
@@ -170,8 +164,8 @@ public class JsonPathHelper {
 				throw new QueryException( "JSON path [" + jsonPath + "] uses parameter [" + parameterName + "] that is not passed" );
 			}
 			expression.accept( walker );
-			sqlAppender.append( ',' );
-			sqlAppender.appendSingleQuoteEscapedString( part.substring( parameterNameEndIndex ) );
+			sqlAppender.appendSql( ',' );
+			sqlAppender.appendLiteral( part.substring( parameterNameEndIndex ) );
 			separator = concatCombine;
 		}
 		sqlAppender.appendSql( ')' );
@@ -189,7 +183,9 @@ public class JsonPathHelper {
 	}
 
 	private static void parseBracket(String jsonPath, int bracketStartIndex, int endIndex, ArrayList<JsonPathElement> jsonPathElements) {
-		assert jsonPath.charAt( bracketStartIndex ) == '[';
+		if ( jsonPath.charAt( bracketStartIndex ) != '[' ) {
+			throw new QueryException( "Can't emulate non-simple json path expression: " + jsonPath );
+		}
 		final int bracketEndIndex = jsonPath.lastIndexOf( ']', endIndex );
 		if ( bracketEndIndex < bracketStartIndex ) {
 			throw new QueryException( "Can't emulate non-simple json path expression: " + jsonPath );

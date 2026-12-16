@@ -11,6 +11,7 @@ import org.hibernate.LockMode;
 import org.hibernate.LockOptions;
 import org.hibernate.Locking;
 import org.hibernate.Timeouts;
+import org.hibernate.sql.model.ast.TenantIdColumnValueBinding;
 import org.hibernate.temporal.TemporalTableStrategy;
 import org.hibernate.dialect.Dialect;
 import org.hibernate.dialect.DmlTargetColumnQualifierSupport;
@@ -534,6 +535,16 @@ public abstract class AbstractSqlAstTranslator<T extends JdbcOperation> implemen
 	@Override
 	public void appendSingleQuoteEscapedString(String value) {
 		QuotingHelper.appendSingleQuoteEscapedString( sqlBuffer, value );
+	}
+
+	@Override
+	public void appendLiteral(String value) {
+		dialect.appendLiteral( this, value );
+	}
+
+	@Override
+	public void appendLiteralContent(String value) {
+		dialect.appendLiteralContent( this, value );
 	}
 
 	@Override
@@ -2200,7 +2211,8 @@ public abstract class AbstractSqlAstTranslator<T extends JdbcOperation> implemen
 		if ( needsCteInlining() && !originalCteStatements.isEmpty() ) {
 			cteStatements = new ArrayList<>( originalCteStatements.size() );
 			for ( CteStatement cteStatement : originalCteStatements ) {
-				if ( cteStatement.isRecursive() ) {
+				if ( (dialect.supportsWithClause() || cteStatement.isRecursive())
+						&& !cteStatement.isInlinable() ) {
 					cteStatements.add( cteStatement );
 				}
 			}
@@ -7477,9 +7489,24 @@ public abstract class AbstractSqlAstTranslator<T extends JdbcOperation> implemen
 	protected void visitAnsiCaseSearchedExpression(
 			CaseSearchedExpression caseSearchedExpression,
 			Consumer<Expression> resultRenderer) {
+		final List<CaseSearchedExpression.WhenFragment> whenFragments = caseSearchedExpression.getWhenFragments();
+
+		// Handle empty CASE expression (HHH-20949)
+		// This can occur with @ConcreteProxy and JOINED inheritance when table references are not available
+		if ( whenFragments.isEmpty() ) {
+			final Expression otherwise = caseSearchedExpression.getOtherwise();
+			if ( otherwise != null ) {
+				resultRenderer.accept( otherwise );
+			}
+			else {
+				appendSql( "null" );
+			}
+			return;
+		}
+
 		appendSql( "case" );
 		final SqlAstNodeRenderingMode original = this.parameterRenderingMode;
-		for ( var whenFragment : caseSearchedExpression.getWhenFragments() ) {
+		for ( var whenFragment : whenFragments ) {
 			if ( original != SqlAstNodeRenderingMode.INLINE_ALL_PARAMETERS
 					&& original != SqlAstNodeRenderingMode.WRAP_ALL_PARAMETERS ) {
 				this.parameterRenderingMode = SqlAstNodeRenderingMode.DEFAULT;
@@ -7501,9 +7528,23 @@ public abstract class AbstractSqlAstTranslator<T extends JdbcOperation> implemen
 	}
 
 	protected void visitDecodeCaseSearchedExpression(CaseSearchedExpression caseSearchedExpression) {
+		final var whenFragments = caseSearchedExpression.getWhenFragments();
+
+		// Handle empty CASE expression (HHH-20949)
+		// This can occur with @ConcreteProxy and JOINED inheritance when table references are not available
+		if ( whenFragments.isEmpty() ) {
+			final Expression otherwise = caseSearchedExpression.getOtherwise();
+			if ( otherwise != null ) {
+				otherwise.accept( this );
+			}
+			else {
+				appendSql( "null" );
+			}
+			return;
+		}
+
 		appendSql( "decode( " );
 		final SqlAstNodeRenderingMode original = this.parameterRenderingMode;
-		final var whenFragments = caseSearchedExpression.getWhenFragments();
 		final int caseNumber = whenFragments.size();
 		CaseSearchedExpression.WhenFragment firstWhenFragment = null;
 		for ( int i = 0; i < caseNumber; i++ ) {
@@ -7555,13 +7596,28 @@ public abstract class AbstractSqlAstTranslator<T extends JdbcOperation> implemen
 	protected void visitAnsiCaseSimpleExpression(
 			CaseSimpleExpression caseSimpleExpression,
 			Consumer<Expression> resultRenderer) {
+		final List<CaseSimpleExpression.WhenFragment> whenFragments = caseSimpleExpression.getWhenFragments();
+
+		// Handle empty CASE expression (HHH-20949)
+		// This can occur with @ConcreteProxy and JOINED inheritance when table references are not available
+		if ( whenFragments.isEmpty() ) {
+			final Expression otherwise = caseSimpleExpression.getOtherwise();
+			if ( otherwise != null ) {
+				resultRenderer.accept( otherwise );
+			}
+			else {
+				appendSql( "null" );
+			}
+			return;
+		}
+
 		appendSql( "case " );
 		final SqlAstNodeRenderingMode original = this.parameterRenderingMode;
 		if ( original != SqlAstNodeRenderingMode.INLINE_ALL_PARAMETERS && original != SqlAstNodeRenderingMode.WRAP_ALL_PARAMETERS ) {
 			this.parameterRenderingMode = SqlAstNodeRenderingMode.DEFAULT;
 		}
 		caseSimpleExpression.getFixture().accept( this );
-		for ( CaseSimpleExpression.WhenFragment whenFragment : caseSimpleExpression.getWhenFragments() ) {
+		for ( CaseSimpleExpression.WhenFragment whenFragment : whenFragments ) {
 			if ( original != SqlAstNodeRenderingMode.INLINE_ALL_PARAMETERS && original != SqlAstNodeRenderingMode.WRAP_ALL_PARAMETERS ) {
 				this.parameterRenderingMode = SqlAstNodeRenderingMode.DEFAULT;
 			}
@@ -7582,28 +7638,32 @@ public abstract class AbstractSqlAstTranslator<T extends JdbcOperation> implemen
 
 	protected boolean areAllResultsParameters(CaseSearchedExpression caseSearchedExpression) {
 		final List<CaseSearchedExpression.WhenFragment> whenFragments = caseSearchedExpression.getWhenFragments();
-		final Expression firstResult = whenFragments.get( 0 ).getResult();
-		if ( isParameter( firstResult ) ) {
-			for ( int i = 1; i < whenFragments.size(); i++ ) {
-				if ( !isParameter( whenFragments.get( i ).getResult() ) ) {
-					return false;
+		if ( !whenFragments.isEmpty() ) {
+			final Expression firstResult = whenFragments.get( 0 ).getResult();
+			if ( isParameter( firstResult ) ) {
+				for ( int i = 1; i < whenFragments.size(); i++ ) {
+					if ( !isParameter( whenFragments.get( i ).getResult() ) ) {
+						return false;
+					}
 				}
+				return true;
 			}
-			return true;
 		}
 		return false;
 	}
 
 	protected boolean areAllResultsParameters(CaseSimpleExpression caseSimpleExpression) {
 		final List<CaseSimpleExpression.WhenFragment> whenFragments = caseSimpleExpression.getWhenFragments();
-		final Expression firstResult = whenFragments.get( 0 ).getResult();
-		if ( isParameter( firstResult ) ) {
-			for ( int i = 1; i < whenFragments.size(); i++ ) {
-				if ( !isParameter( whenFragments.get( i ).getResult() ) ) {
-					return false;
+		if ( !whenFragments.isEmpty() ) {
+			final Expression firstResult = whenFragments.get( 0 ).getResult();
+			if ( isParameter( firstResult ) ) {
+				for ( int i = 1; i < whenFragments.size(); i++ ) {
+					if ( !isParameter( whenFragments.get( i ).getResult() ) ) {
+						return false;
+					}
 				}
+				return true;
 			}
-			return true;
 		}
 		return false;
 	}
@@ -7789,7 +7849,10 @@ public abstract class AbstractSqlAstTranslator<T extends JdbcOperation> implemen
 		final Object value = parameter.getValue();
 		final JdbcMapping valueMapping = parameter.getValueMapping();
 
-		if ( value instanceof Iterable<?> iterable
+		if ( parameter.getJdbcParameter() != null ) {
+			visitParameterAsParameter( parameter.getJdbcParameter() );
+		}
+		else if ( value instanceof Iterable<?> iterable
 				&& !valueMapping.getJavaTypeDescriptor().isInstance( value ) ) {
 			processIterableFilterParameterValue( valueMapping, iterable.iterator() );
 		}
@@ -8858,6 +8921,9 @@ public abstract class AbstractSqlAstTranslator<T extends JdbcOperation> implemen
 			if ( tableUpdate.getNumberOfOptimisticLockBindings() > 0 ) {
 				tableUpdate.forEachOptimisticLockBinding( (position, columnValueBinding) -> {
 					sqlBuffer.append( " and " );
+					if ( renderTenantRestriction( columnValueBinding, null ) ) {
+						return;
+					}
 					sqlBuffer.append( columnValueBinding.getColumnReference().getColumnExpression() );
 					if ( columnValueBinding.getValueExpression() == null
 							|| columnValueBinding.getValueExpression().getFragment() == null ) {
@@ -8876,7 +8942,24 @@ public abstract class AbstractSqlAstTranslator<T extends JdbcOperation> implemen
 		}
 	}
 
-	private void applySqlComment(String comment) {
+	/**
+	 * Render an equality restriction whose null parameter denotes a root tenant.
+	 * Qualify both references when a merge exposes source and target columns.
+	 */
+	protected final boolean renderTenantRestriction(ColumnValueBinding binding, String qualifier) {
+		if ( binding instanceof TenantIdColumnValueBinding ) {
+			binding.getColumnReference().appendReadExpression( this, qualifier );
+			appendSql( "=coalesce(" );
+			binding.getValueExpression().accept( this );
+			appendSql( "," );
+			binding.getColumnReference().appendReadExpression( this, qualifier );
+			appendSql( ")" );
+			return true;
+		}
+		return false;
+	}
+
+	protected void applySqlComment(String comment) {
 		if ( sessionFactory.getSessionFactoryOptions().isCommentsEnabled() ) {
 			if ( comment != null ) {
 				appendSql( "/* " );
@@ -8922,6 +9005,12 @@ public abstract class AbstractSqlAstTranslator<T extends JdbcOperation> implemen
 					sqlBuffer.append( " and " );
 
 					tableDelete.forEachOptimisticLockBinding( (columnPosition, columnValueBinding) -> {
+						if ( renderTenantRestriction( columnValueBinding, null ) ) {
+							if ( columnPosition < tableDelete.getNumberOfOptimisticLockBindings() - 1 ) {
+								sqlBuffer.append( " and " );
+							}
+							return;
+						}
 						sqlBuffer.append( columnValueBinding.getColumnReference().getColumnExpression() );
 						if ( columnValueBinding.getValueExpression() == null ) {
 							sqlBuffer.append( " is null" );

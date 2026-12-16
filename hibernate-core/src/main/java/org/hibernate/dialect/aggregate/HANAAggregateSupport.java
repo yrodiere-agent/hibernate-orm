@@ -4,7 +4,10 @@
  */
 package org.hibernate.dialect.aggregate;
 
+import org.hibernate.dialect.HANADialect;
+
 import org.hibernate.dialect.Dialect;
+import org.hibernate.sql.ast.spi.StringBuilderSqlAppender;
 import org.hibernate.type.descriptor.jdbc.XmlHelper;
 import org.hibernate.internal.util.StringHelper;
 import org.hibernate.mapping.AggregateColumn;
@@ -55,7 +58,8 @@ import static org.hibernate.type.SqlTypes.XML_ARRAY;
 
 public class HANAAggregateSupport extends AggregateSupportImpl {
 
-	private static final AggregateSupport INSTANCE = new HANAAggregateSupport();
+	private static final AggregateSupport PLATFORM_INSTANCE = new HANAAggregateSupport( false );
+	private static final AggregateSupport CLOUD_INSTANCE = new HANAAggregateSupport( true );
 
 	private static final String JSON_QUERY_START = "json_query(";
 	private static final String JSON_QUERY_END = "' error on error)";
@@ -66,11 +70,16 @@ public class HANAAggregateSupport extends AggregateSupportImpl {
 	private static final String XML_EXTRACT_READ_INVOCATION_START = "'<" + XmlHelper.ROOT_TAG + ">'||xmlextract(";
 	private static final String XML_EXTRACT_READ_END = "/*')||'</" + XmlHelper.ROOT_TAG + ">' end";
 
-	private HANAAggregateSupport() {
+	private final boolean isCloud;
+
+	private HANAAggregateSupport(boolean isCloud) {
+		this.isCloud = isCloud;
 	}
 
 	public static AggregateSupport valueOf(Dialect dialect) {
-		return dialect.getVersion().isSameOrAfter( 2, 0, 40 ) ? INSTANCE : AggregateSupportImpl.INSTANCE;
+		return dialect.getVersion().isSameOrAfter( 2, 0, 40 )
+				? dialect instanceof HANADialect hanaDialect && hanaDialect.isCloud() ? CLOUD_INSTANCE : PLATFORM_INSTANCE
+				: AggregateSupportImpl.INSTANCE;
 	}
 
 	@Override
@@ -134,7 +143,7 @@ public class HANAAggregateSupport extends AggregateSupportImpl {
 					default:
 						return template.replace(
 								placeholder,
-								"json_value(" + jsonParentPartExpression + columnExpression + "' returning " + jsonValueReturningType( column, typeConfiguration ) + " error on error)"
+								"json_value(" + jsonParentPartExpression + columnExpression + "' returning " + jsonValueReturningType( getCastTypeName( column, typeConfiguration ), isCloud ) + " error on error)"
 						);
 				}
 			case SQLXML:
@@ -174,7 +183,7 @@ public class HANAAggregateSupport extends AggregateSupportImpl {
 						// Cast from clob to varchar first
 						return template.replace(
 								placeholder,
-								caseExpression + "cast(cast(xmlextractvalue(" + xmlParentPartExpression + columnExpression + "') as varchar(36)) as " + xmlValueReturningType( column, getCastTypeName( column, typeConfiguration ) ) + ") end"
+								caseExpression + "cast(cast(xmlextractvalue(" + xmlParentPartExpression + columnExpression + "') as varchar(36)) as " + xmlValueReturningType( column, getCastTypeName( column, typeConfiguration ), isCloud ) + ") end"
 						);
 					case SQLXML:
 						return template.replace(
@@ -202,7 +211,7 @@ public class HANAAggregateSupport extends AggregateSupportImpl {
 					default:
 						return template.replace(
 								placeholder,
-								caseExpression + "cast(xmlextractvalue(" + xmlParentPartExpression + columnExpression + "') as " + xmlValueReturningType( column, getCastTypeName( column, typeConfiguration ) ) + ") end"
+								caseExpression + "cast(xmlextractvalue(" + xmlParentPartExpression + columnExpression + "') as " + xmlValueReturningType( column, getCastTypeName( column, typeConfiguration ), isCloud ) + ") end"
 						);
 				}
 		}
@@ -232,22 +241,41 @@ public class HANAAggregateSupport extends AggregateSupportImpl {
 	}
 
 	private static String customWriteExpression(String customWriteExpression, JdbcMapping jdbcMapping) {
+		StringBuilderSqlAppender sqlAppender = new StringBuilderSqlAppender();
+		appendJsonWriteExpression( sqlAppender, () -> sqlAppender.appendSql( customWriteExpression ), jdbcMapping );
+		return sqlAppender.toString();
+	}
+
+	public static void appendJsonWriteExpression(SqlAppender sqlAppender, Runnable renderFunction, JdbcMapping jdbcMapping) {
 		final int sqlTypeCode = jdbcMapping.getJdbcType().getDefaultSqlTypeCode();
 		switch ( sqlTypeCode ) {
 			case UUID:
-				return "replace_regexpr('^(.{8})(.{4})(.{4})(.{4})(.{12})$' in lower(bintohex(" + customWriteExpression + ")) with '\\1-\\2-\\3-\\4-\\5')";
+				sqlAppender.appendSql( "replace_regexpr('^(.{8})(.{4})(.{4})(.{4})(.{12})$' in lower(bintohex(" );
+				renderFunction.run();
+				sqlAppender.appendSql( ")) with '\\1-\\2-\\3-\\4-\\5')" );
+				break;
 			case BINARY:
 			case VARBINARY:
 			case LONG32VARBINARY:
 			case BLOB:
 				// We encode binary data as hex
-				return "bintohex(" + customWriteExpression + ")";
+				sqlAppender.appendSql( "bintohex(" );
+				renderFunction.run();
+				sqlAppender.appendSql( ")" );
+				break;
 			case TIMESTAMP:
-				return "to_varchar(" + customWriteExpression + ",'YYYY-MM-DD\"T\"HH24:MI:SS.FF9')";
+				sqlAppender.appendSql( "to_varchar(" );
+				renderFunction.run();
+				sqlAppender.appendSql( ",'YYYY-MM-DD\"T\"HH24:MI:SS.FF9')" );
+				break;
 			case TIMESTAMP_UTC:
-				return "to_varchar(" + customWriteExpression + ",'YYYY-MM-DD\"T\"HH24:MI:SS.FF9\"Z\"')";
+				sqlAppender.appendSql( "to_varchar(" );
+				renderFunction.run();
+				sqlAppender.appendSql( ",'YYYY-MM-DD\"T\"HH24:MI:SS.FF9\"Z\"')" );
+				break;
 			default:
-				return customWriteExpression;
+				renderFunction.run();
+				break;
 		}
 	}
 
@@ -561,7 +589,7 @@ public class HANAAggregateSupport extends AggregateSupportImpl {
 					sb.append( parentPartExpression );
 					sb.append( selectableMapping.getSelectableName() );
 					sb.append( "' returning " );
-					sb.append( jsonValueReturningType( selectableMapping, translator.getSessionFactory().getTypeConfiguration() ) );
+					sb.append( jsonValueReturningType( selectableMapping, translator ) );
 					sb.append( " error on error)" );
 					break;
 				case JSON:

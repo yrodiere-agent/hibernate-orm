@@ -69,6 +69,8 @@ import jakarta.persistence.AccessType;
 
 import static java.lang.Character.toUpperCase;
 import static org.antlr.v4.runtime.Token.DEFAULT_CHANNEL;
+import static org.hibernate.grammars.hql.HqlLexer.RIGHT_PAREN;
+import static org.hibernate.grammars.hql.HqlLexer.WITHIN;
 import static org.hibernate.processor.util.StringUtil.decapitalize;
 import static java.lang.Boolean.FALSE;
 import static java.util.Collections.emptyList;
@@ -570,7 +572,11 @@ public class AnnotationMetaEntity extends AnnotationMeta {
 				}
 			}
 		}
-		if ( quarkusInjection ) {
+		// Entity metamodels in an inheritance hierarchy extend the parent metamodel.
+		// Quarkus Data default repository accessors have fixed names, but their generated
+		// repository return types are entity-specific, so emitting them on subclasses
+		// would produce invalid static method hiding.
+		if ( quarkusInjection && !hasQuarkusDataEntitySuperType() ) {
 			// FIXME: perhaps import id type?
 			TypeMirror idType = findIdType();
 			addAccessors( managedBlockingRepository, idType, "managedBlocking",
@@ -585,6 +591,19 @@ public class AnnotationMetaEntity extends AnnotationMeta {
 						typeNames.statelessReactiveRepositoryBase(), nestedRepositories );
 			}
 		}
+	}
+
+	private boolean hasQuarkusDataEntitySuperType() {
+		var superClass = element.getSuperclass();
+		while ( superClass.getKind() == TypeKind.DECLARED ) {
+			final var declaredType = (DeclaredType) superClass;
+			final var superType = (TypeElement) declaredType.asElement();
+			if ( hasAnnotation( superType, ENTITY ) && isQuarkusDataType( superType ) ) {
+				return true;
+			}
+			superClass = superType.getSuperclass();
+		}
+		return false;
 	}
 
 	private boolean addRepositoryAccessor(TypeElement element, Element enclosedElement, List<String> nestedRepositories) {
@@ -602,7 +621,8 @@ public class AnnotationMetaEntity extends AnnotationMeta {
 		// turn the name into lowercase
 		// FIXME: this is wrong for types like STEFQueries
 		String propertyName = StringUtil.decapitalize( name );
-		members.put( propertyName, new CDIAccessorMetaAttribute( this, propertyName, name ) );
+		String qualifiedName = ((TypeElement) enclosedElement).getQualifiedName().toString();
+		members.put( propertyName, new CDIAccessorMetaAttribute( this, propertyName, qualifiedName ) );
 		// keep it
 		return true;
 	}
@@ -742,7 +762,7 @@ public class AnnotationMetaEntity extends AnnotationMeta {
 		final TypeElement finalPrimaryEntity = primaryEntity;
 		if ( repositoryType != null ) {
 			addRepositoryAccessor( repositoryAccessor,
-					repositoryType.getSimpleName().toString() );
+					((TypeElement) repositoryType).getQualifiedName().toString() );
 		}
 		else if ( idType != null && finalPrimaryEntity != null ) {
 			final String repositoryTypeName =
@@ -1010,7 +1030,7 @@ public class AnnotationMetaEntity extends AnnotationMeta {
 			&& !isReactive() // non-reactive
 			&& context.isDataEventPackageAvailable() // events
 			&& context.addInjectAnnotation() // @nject
-			&& context.addDependentAnnotation(); // CDI
+			&& context.isCdiAvailable(); // CDI
 	}
 
 	void addEventBus() {
@@ -1030,7 +1050,7 @@ public class AnnotationMetaEntity extends AnnotationMeta {
 		return jakartaDataRepository
 			&& !quarkusInjection
 			&& !springInjection
-			&& context.addDependentAnnotation();
+			&& context.isCdiAvailable();
 	}
 
 	private @Nullable ExecutableElement findSessionGetter(TypeElement type) {
@@ -3150,24 +3170,41 @@ public class AnnotationMetaEntity extends AnnotationMeta {
 			final var allTokens = hqlLexer.getAllTokens();
 			int previousType = -1;
 			int previousPreviousType = -1;
+			int parenthesis = 0;
 			for ( final var token : allTokens ) {
 				if ( token.getChannel() == DEFAULT_CHANNEL ) {
 					final int tokenType = token.getType();
-					switch ( tokenType ) {
-						case FROM:
-							return hql;
-						case WHERE:
-							if ( previousType == LEFT_PAREN && previousPreviousType == FILTER ) {
-								// WHERE is part of FILTER (WHERE ...), not the query's own WHERE clause
-								break;
-							}
-							// fall through
-						case HAVING:
-						case GROUP:
-						case ORDER:
-							return new StringBuilder( hql )
-									.insert( token.getStartIndex(), "from " + entityType + " " )
-									.toString();
+					if ( tokenType == LEFT_PAREN ) {
+						parenthesis++;
+					}
+					else if ( tokenType == RIGHT_PAREN ) {
+						parenthesis--;
+					}
+					else if ( parenthesis == 0 ) {
+						switch ( tokenType ) {
+							case FROM:
+								return hql;
+							case WHERE:
+								if ( previousType == LEFT_PAREN && previousPreviousType == FILTER ) {
+									// WHERE is part of FILTER (WHERE ...), not the query's own WHERE clause
+									break;
+								}
+								// fall through
+							case GROUP:
+								if ( previousType == WITHIN ) {
+									break;
+								}
+								// fall through
+							case ORDER:
+								if ( previousType == LEFT_PAREN && previousPreviousType == GROUP ) {
+									break;
+								}
+								// fall through
+							case HAVING:
+								return new StringBuilder( hql )
+										.insert( token.getStartIndex(), "from " + entityType + " " )
+										.toString();
+						}
 					}
 					previousPreviousType = previousType;
 					previousType = tokenType;
@@ -3210,6 +3247,7 @@ public class AnnotationMetaEntity extends AnnotationMeta {
 			AnnotationValue value,
 			String hql,
 			List<String> paramNames, List<String> paramTypes) {
+		final var dialect = context.determineDialect( method );
 		final SqmStatement<?> statement =
 				Validation.validate(
 						hql,
@@ -3217,7 +3255,7 @@ public class AnnotationMetaEntity extends AnnotationMeta {
 						true,
 						new ErrorHandler( context, isLocal( method ) ? method : element, mirror, value, hql ),
 						ProcessorSessionFactory.create( context.getProcessingEnvironment(),
-								context.getEntityNameMappings(), context.getEnumTypesByValue(), context.isIndexing(), method )
+								context.getEntityNameMappings(), context.getEnumTypesByValue(), context.isIndexing(), method, dialect )
 				);
 		if ( statement != null ) {
 			if ( statement instanceof SqmSelectStatement<?> selectStatement ) {
@@ -3883,11 +3921,10 @@ public class AnnotationMetaEntity extends AnnotationMeta {
 
 	@Override
 	public List<AnnotationMirror> inheritedAnnotations() {
-		if ( jakartaDataRepository ) {
+		if ( repository ) {
 			return element.getAnnotationMirrors().stream()
-					.filter( annotationMirror -> hasAnnotation( annotationMirror.getAnnotationType().asElement(),
-							"jakarta.interceptor.InterceptorBinding" ) )
-					.collect( toList() );
+					.filter( a -> TypeUtils.isInheritedAnnotation( a, context ) )
+					.collect(toList());
 		}
 		else {
 			return emptyList();

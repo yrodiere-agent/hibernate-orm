@@ -4,9 +4,11 @@
  */
 package org.hibernate.internal;
 
+import static org.hibernate.engine.internal.TenantIdHelper.MissingRowPolicy.ALLOW;
 import jakarta.persistence.EntityGraph;
 import jakarta.persistence.PersistenceException;
 import jakarta.transaction.SystemException;
+import org.hibernate.engine.internal.RootTenantCache;
 import org.hibernate.AssertionFailure;
 import org.hibernate.FlushMode;
 import org.hibernate.HibernateException;
@@ -24,6 +26,7 @@ import org.hibernate.collection.spi.CollectionSemantics;
 import org.hibernate.collection.spi.PersistentCollection;
 import org.hibernate.engine.creation.internal.SessionCreationOptions;
 import org.hibernate.engine.creation.internal.SharedSessionCreationOptions;
+import org.hibernate.engine.internal.TenantIdHelper;
 import org.hibernate.engine.internal.TransactionCompletionCallbacksImpl;
 import org.hibernate.engine.spi.EntityKey;
 import org.hibernate.engine.spi.LoadQueryInfluencers;
@@ -78,6 +81,7 @@ import java.util.function.BiConsumer;
 import static org.hibernate.engine.internal.ManagedTypeHelper.asPersistentAttributeInterceptable;
 import static org.hibernate.engine.internal.ManagedTypeHelper.isPersistentAttributeInterceptable;
 import static org.hibernate.engine.internal.PersistenceContexts.createPersistenceContext;
+import static org.hibernate.engine.internal.TenantIdHelper.MissingRowPolicy.THROW;
 import static org.hibernate.engine.internal.Versioning.incrementVersion;
 import static org.hibernate.engine.internal.Versioning.seedVersion;
 import static org.hibernate.engine.internal.Versioning.setVersion;
@@ -364,6 +368,10 @@ public class StatelessSessionImpl extends AbstractSharedSessionContract implemen
 		checkNotReadOnly();
 		final var persister = getEntityPersister( entityName, entity );
 		final Object id = persister.getIdentifier( entity, this );
+		TenantIdHelper.validateAssignedTenantId( entity, id, persister, this );
+		if ( persister.hasMultipleTables() || persister.hasOwnedCollections() ) {
+			TenantIdHelper.checkStoredTenantOwnership( id, persister, this, THROW );
+		}
 		final Object version = persister.getVersion( entity );
 		if ( !firePreDelete(entity, id, persister) ) {
 			getInterceptor().onDelete( entity, id, persister.getPropertyNames(), persister.getPropertyTypes() );
@@ -443,6 +451,10 @@ public class StatelessSessionImpl extends AbstractSharedSessionContract implemen
 		checkNotReadOnly();
 		final var persister = getEntityPersister( entityName, entity );
 		final Object id = persister.getIdentifier( entity, this );
+		TenantIdHelper.validateAssignedTenantId( entity, id, persister, this );
+		if ( persister.hasMultipleTables() || persister.hasOwnedCollections() ) {
+			TenantIdHelper.checkStoredTenantOwnership( id, persister, this, THROW );
+		}
 		final Object[] state = persister.getValues( entity );
 		final Object oldVersion;
 		if ( persister.isVersioned() ) {
@@ -530,8 +542,14 @@ public class StatelessSessionImpl extends AbstractSharedSessionContract implemen
 		checkOpen();
 		checkNotReadOnly();
 		final var persister = getEntityPersister( entityName, entity );
+		TenantIdHelper.initializeIdentifierTenant( entity, persister, this );
 		final Object id = idToUpsert( entity, persister );
+		TenantIdHelper.validateIdentifierTenant( id, persister, this );
 		final Object[] state = persister.getValues( entity );
+		TenantIdHelper.initializeTenantId( entity, state, persister, this );
+		if ( persister.hasMultipleTables() || persister.hasOwnedCollections() ) {
+			TenantIdHelper.checkStoredTenantOwnership( id, persister, this, ALLOW );
+		}
 		if ( !firePreUpsert(entity, id, state, persister) ) {
 			getInterceptor().onUpsert( entity, id, state, persister.getPropertyNames(), persister.getPropertyTypes() );
 			final Object oldVersion = versionToUpsert( entity, persister, state );
@@ -848,10 +866,40 @@ public class StatelessSessionImpl extends AbstractSharedSessionContract implemen
 			final Object cachedEntity =
 					loadFromSecondLevelCache( persister, generateEntityKey( id, persister ), null, lockMode );
 			if ( cachedEntity != null ) {
+				callOnLoadForEntity( cachedEntity, id, persister );
 				return cachedEntity;
 			}
 		}
-		return persister.load( id, null, getNullSafeLockMode( lockMode ), this );
+		final Object entity = persister.load( id, null, getNullSafeLockMode( lockMode ), this );
+		if ( entity != null ) {
+			callOnLoadForEntity( entity, id, persister );
+		}
+		return entity;
+	}
+
+	private void callOnLoadForEntity(Object entity, Object id, EntityPersister persister) {
+		final Object[] state = persister.getValues( entity );
+		final boolean modified = getInterceptor().onLoad(
+				entity,
+				id,
+				state,
+				persister.getPropertyNames(),
+				persister.getPropertyTypes()
+		);
+		if ( modified ) {
+			persister.setValues( entity, state );
+		}
+	}
+
+	private void callOnLoadForEntities(List<?> results, List<?> ids, EntityPersister persister) {
+		if ( results != null ) {
+			for ( int i = 0; i < results.size(); i++ ) {
+				final Object entity = results.get( i );
+				if ( entity != null ) {
+					callOnLoadForEntity( entity, ids.get( i ), persister );
+				}
+			}
+		}
 	}
 
 	@Override
@@ -897,6 +945,9 @@ public class StatelessSessionImpl extends AbstractSharedSessionContract implemen
 
 		final var persister = requireEntityPersister( entityClass.getName() );
 		final var results = persister.multiLoad( ids.toArray(), this, new MultiLoadOptions(lockMode) );
+
+		callOnLoadForEntities( results, ids, persister );
+
 		//noinspection unchecked
 		return (List<T>) results;
 	}
@@ -921,6 +972,9 @@ public class StatelessSessionImpl extends AbstractSharedSessionContract implemen
 		try {
 			final var persister = requireEntityPersister( rootGraph.getGraphedType().getTypeName() );
 			final var results = persister.multiLoad( ids.toArray(), this, MULTI_ID_LOAD_OPTIONS );
+
+			callOnLoadForEntities( results, ids, persister );
+
 			//noinspection unchecked
 			return (List<T>) results;
 		}
@@ -939,6 +993,9 @@ public class StatelessSessionImpl extends AbstractSharedSessionContract implemen
 		try {
 			final var persister = requireEntityPersister( entityClass.getName() );
 			final var results = persister.multiLoad( ids.toArray(), this, MULTI_ID_LOAD_OPTIONS );
+
+			callOnLoadForEntities( results, ids, persister );
+
 			//noinspection unchecked
 			return (List<T>) results;
 		}
@@ -1029,6 +1086,7 @@ public class StatelessSessionImpl extends AbstractSharedSessionContract implemen
 							.fromInternalFetchProfile( CascadingFetchProfile.REFRESH,
 									() -> persister.load( id, entity, getNullSafeLockMode( lockMode ), this ) );
 			UnresolvableObjectException.throwIfNull( result, id, persister.getEntityName() );
+			callOnLoadForEntity( result, id, persister );
 		}
 		finally {
 			afterOperation();
@@ -1487,6 +1545,7 @@ public class StatelessSessionImpl extends AbstractSharedSessionContract implemen
 	}
 
 	protected Object lockCacheItem(Object id, Object previousVersion, EntityPersister persister) {
+		RootTenantCache.invalidateEntity( id, persister, this );
 		if ( persister.canWriteToCache() ) {
 			final var cache = persister.getCacheAccessStrategy();
 			final Object cacheKey = cache.generateCacheKey(
@@ -1513,6 +1572,7 @@ public class StatelessSessionImpl extends AbstractSharedSessionContract implemen
 	}
 
 	protected Object lockCacheItem(Object key, CollectionPersister persister) {
+		RootTenantCache.invalidateCollection( key, persister, this );
 		if ( persister.hasCache() ) {
 			final var cache = persister.getCacheAccessStrategy();
 			final Object cacheKey = cache.generateCacheKey(

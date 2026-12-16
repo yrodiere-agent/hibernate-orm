@@ -1,6 +1,234 @@
 Hibernate 7 Changelog
 =======================
 
+Changes in 7.4.18.Final (December 07, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40547
+
+
+** Bug
+    * HHH-17819 Using hibernate-core 6.4.4.final query is going in infinite loop
+
+Changes in 7.4.17.Final (November 19, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40545
+
+
+** Bug
+    * HHH-21164 json_value failing in some cases
+
+Changes in 7.4.16.Final (November 15, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40541
+
+
+** Bug
+    * HHH-21105 AltibaseDialect renders "case end" for a CASE expression without WHEN fragments
+    * HHH-21065 Index options of orm.xml are ignored
+
+** Task
+    * HHH-20630 Reverse engineering DTD is resolved over the network instead of from the classpath
+
+Changes in 7.4.15.Final (November 06, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40501
+
+
+** Bug
+    * HHH-21081 IndexOutOfBoundsException for an empty CursoredPage beyond page 1
+    * HHH-21071 TABLE_PER_CLASS union generates unaliased derived tables for @Subselect subclasses (fails on MySQL: "Every derived table must have its own alias")
+    * HHH-21066 Entity join to an audited entity reuses its SQL alias in the point-in-time subquery
+    * HHH-21056 CTE referenced without an alias gets an invalid SQL alias when its name is quoted
+    * HHH-21055 Array stored as VARBINARY gets its element type's default column length
+    * HHH-21005 Inconsistency in generate_series for H2
+    * HHH-20973 Merging a managed entity with a collection set to orphanRemoval=true failures
+    * HHH-20949 @ConcreteProxy on JOINED hierarchy: filtering by a lazy @ManyToOne renders an empty `case end` in SQL
+    * HHH-20939 Restriction.greaterThan does not work with java.time.LocalDate
+    * HHH-20926 Envers MapCollectionMapper compares map keys using owner key type instead of index type
+    * HHH-20910 NullPointerException ordering collection updates when an uninitialized inverse collection is cleared
+    * HHH-20871 Nested @Any on treated subclass is not resolved after HHH-20632
+    * HHH-20810 Database snapshot of a detached entity invokes the custom `EmbeddableInstantiator` with a bogus value array (regression in 7.4.x, works in 7.3.x)
+    * HHH-20670 Regression 6.6 → 7.x: merge() of a managed parent with a cleared orphanRemoval collection throws DetachedObjectException
+    * HHH-19419 Issue with merge and orphan deletion in 7.0.0.CR1
+
+Changes in 7.4.15.Final (November 01, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40501
+
+
+** Bug
+    * HHH-20910 NullPointerException ordering collection updates when an uninitialized inverse collection is cleared
+    * HHH-20810 Database snapshot of a detached entity invokes the custom `EmbeddableInstantiator` with a bogus value array (regression in 7.4.x, works in 7.3.x)
+
+Changes in 7.4.14.Final (October 25, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40492
+
+
+** Bug
+    * HHH-20976 Follow-on locking doesn't work with scrollable results
+    * HHH-20934 SQL Server date_trunc() emulation for versions before 2022 (16.x) issues
+    * HHH-20931 Unnesting array, JSON or XML with HANA in subquery fails
+    * HHH-20850 MySQL enum column gets ALTERed on every startup with hbm2ddl.auto=update, even with no schema change
+    * HHH-20818 Missing join on parent class table in criteria
+    * HHH-20787 NPEs in criteria multiselect when producing enum parameters
+    * HHH-20646 ClassCastException when selecting an entity from a lateral derived table
+    * HHH-19959 `default-cascade` in hbm.xml is ignored in Hibernate 7
+    * HHH-14702 NPE in JPA Criteria when use selectCase that return an enumerated
+    * HHH-12184 NPE selectCase LiteralExpression enumerated value
+
+Changes in 7.4.13.Final (October 11, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40491
+
+
+** Bug
+    * HHH-20906 Bug in combination of @Audited, Joined Inheritance and @SecondaryTable
+    * HHH-17354 HQL queries do not handle quoted identifiers from sub-queries
+
+** Task
+    * HHH-20957 Upgrade ByteBuddy to 1.18.14 (latest micro update) for Java 27
+
+Changes in 7.4.12.Final (October 04, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40490
+
+
+** Bug
+    * HHH-20951 Inherited Quarkus Data entity metamodels generate incompatible static repository accessors
+    * HHH-20440 ConcreteSqmSelectQueryPlan forces TupleTransformer to provided suiteable constructor
+
+Changes in 7.4.11.Final (September 27, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40453
+
+
+** Bug
+    * HHH-20894 StatelessSession upsert and upsertMultiple concurrency problem
+    * HHH-20876 StatelessSession: Interceptor#onLoad isn't called
+    * HHH-20826 Emit MERGE for on conflict do nothing on H2, Oracle, and SQL Server instead of silently dropping the conflict clause
+    * HHH-17020 Can't use enum as string in join column when field is part of composite primary key
+
+Changes in 7.4.10.Final (September 20, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40450
+
+
+** Bug
+    * HHH-20863 ActionQueue.clear() does not clear transactionCompletionCallbacks on rollback, causing HHH90010101
+    * HHH-20861 HHH100503 logged at INFO for normal constraint violation scenarios
+    * HHH-20857 Bug with @Audited.Excluded and TABLE_PER_CLASS inheritance
+
+** Improvement
+    * HHH-20883 mutation SQL should consistently include the tenant id
+
+Changes in 7.4.9.Final (September 17, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40446
+
+
+** Bug
+    * HHH-20816 Ensure arguments to JSON functions don't allow SQL injection
+
+Changes in 7.4.8.Final (September 13, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40444
+
+
+** Bug
+    * HHH-20855 SQL Server temporal rounding causing trouble with sub-micro input values
+    * HHH-20849 org.hibernate.query.range.Range#suffix wrongly expects pattern
+    * HHH-20806 Join elimination in 7.x skips @SQLRestriction when querying by to-one association id
+    * HHH-20805 MySQL schema update fails, if foreignkey related index is unique
+    * HHH-20804 StatefulPersistenceContext.clear() does not release newEntityHolder
+    * HHH-20801 AnyType.guessEntityPersister uses the wrapped proxy instead of the unwrapped implementation in its fallback → UnknownEntityTypeException during flush logging
+    * HHH-20782 @FilterJoinTable throws NPE when used with explicit HQL join
+    * HHH-20744 UnknownTableReferenceException when querying the non-owning side of a one-to-one-mapping with a pessimistic lock mode
+    * HHH-20675 @FilterDef(applyToLoadByKey = true) breaks JOIN FETCH of a JOINED-inheritance to-one association: subclass table joins dropped from FROM while their columns remain in SELECT (invalid SQL)
+    * HHH-20632 Regression: UnknownTableReferenceException fetching an @Any discriminator through treat() (since 7.4.0, HHH-16730)
+    * HHH-20343 HTE (Bulk ID) temporary table ignores PhysicalNamingStrategy when using SequenceGenerator
+    * HHH-19486 SQLGrammarException when joining to subquery with Case expression
+    * HHH-19485 AssertionError when using Subquery with Case in Criteria API
+    * HHH-18911 Usage of ConcreteProxy in lazy loaded ManyToOne reference
+
+** Deprecation
+    * HHH-20862 Deprecate reflection optimizer and related property access APIs
+
+** Task
+    * HHH-20851 Upgrade to ant 1.10.18
+    * HHH-20848 Drop meaningless "provided" dependency to ant in hibernate-envers
+
+Changes in 7.4.7.Final (August 30, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40441
+
+
+** Bug
+    * HHH-20773 @Basic(fetch=LAZY) field not served from 2LC for @Immutable entities with associations
+    * HHH-20720 Hibernate processor: @Transactional annotation should be copied for all repositories, not just Jakarta Data
+    * HHH-20718 Invalid SQL when a to-one foreign key references an ancestor table in a JOINED hierarchy
+
+** Improvement
+    * HHH-17990 More advanced "proxy" classes (and tests) for session/statelessSession for use in other libraries
+
+Changes in 7.4.6.Final (August 23, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40133
+
+
+** Bug
+    * HHH-20788 [Quarkus 3.20.5 / Hibernate ORM 6.6.40.Final] quarkus.otel.logs.enabled=true fails SessionFactory build for TABLE_PER_CLASS collections
+    * HHH-20783 hibernate.transactions{result="failure"} metric can transiently go negative due to non-atomic counter reads, breaking the whole Prometheus scrape on Micrometer 1.14+
+    * HHH-20779 Envers: unwrap proxies in collection-change audit work units
+    * HHH-20776 CriteriaBuilder.literal() mistypes an enum constant declared with a class body
+    * HHH-20772 ARRAY_AGG column in Jakarta Data query method cannot be mapped to result type property
+    * HHH-20743 `hibernate-maven-plugin` `enhance` goal computes wrong class names when `fileSets` directory differs from `classesDirectory`
+    * HHH-20707 Missing import for inner interface type in CDI accessor metamodel methods
+    * HHH-20696 Implicit name of list index columns not applied by MetadataBuilder
+    * HHH-20661 HQL UNION fails when unioning java.util.Date from different attribute paths
+    * HHH-20624 StackOverflowError when creating entity manager with attribute converter hierarchy with generic parameter
+    * HHH-20515 Adjust default for SessionCheckMode on Session.findMultiple()
+    * HHH-20472 Generated metamodel class missing `List` import
+    * HHH-20452 @OneToMany mapping silently dropped when orm.xml contributes a partial overlay (entity-listeners only) to an entity whose @Id is inherited from a @MappedSuperclass
+    * HHH-20438 Basic-array body predicates fail with AssertionError from SqmMappingModelHelper.resolveSqmPath
+    * HHH-20348 `DataException` / `ClassCastException` when aggregating primitive
+
+** Task
+    * HHH-20736 Tune the content of javadocs to reduce the size of files published to Maven Central
+    * HHH-20710 Update to hibernate-models 1.1.2
+
+Changes in 7.4.5.Final (July 12, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40032
+
+
+** Bug
+    * HHH-20665 In loadJackson3Modules, the ObjectMapper check incorrectly compares against a Jackson 2 instead of a Jackson 3 mapper class
+    * HHH-20650 CTE names/columns and generated recursive search/cycle columns are not quoted when they are reserved words
+    * HHH-20583 Spurious HHH90010101 / HHH90010108 warnings on every bulk operation under container-managed JTA (Hibernate 7.3 / WildFly)
+    * HHH-20522 Json array and object construction doesn't handle values of type UUID, timestamp, binary well
+    * HHH-20511 Oracle JSON value handling of UUID broken
+    * HHH-20509 Hibernate Data Repositories generates a BasicRepository impl that can't 'saveAll' entities with null ids
+    * HHH-20223 DB2 Json value handling of UUID, binary and timestamp with time zone broken
+    * HHH-19566 EntityFilterException not thrown (due to filter not applied)
+    * HHH-13010 Metamodel Generator chooses wrong default access type when child entity in hierarchy hasn't own access type annotation
+    * HHH-4451 StatefulPersistenceContext.deserialize must re-inject field interceptors after reading the entities from the input stream
+
 Changes in 7.4.4.Final (July 05, 2026)
 ------------------------------------------------------------------------------------------------------------------------
 

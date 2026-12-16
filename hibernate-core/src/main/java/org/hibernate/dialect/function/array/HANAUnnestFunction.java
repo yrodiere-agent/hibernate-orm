@@ -9,7 +9,10 @@ import java.util.List;
 import java.util.Set;
 
 import org.hibernate.QueryException;
+import org.hibernate.dialect.HANADialect;
 import org.hibernate.dialect.function.xml.HANAXmlTableFunction;
+import org.hibernate.sql.ast.tree.cte.CteMaterialization;
+import org.hibernate.sql.ast.tree.predicate.PredicateContainer;
 import org.hibernate.type.descriptor.jdbc.XmlHelper;
 import org.hibernate.dialect.function.json.ExpressionTypeHelper;
 import org.hibernate.dialect.function.json.HANAJsonValueFunction;
@@ -47,7 +50,6 @@ import org.hibernate.sql.ast.tree.expression.SqlTuple;
 import org.hibernate.sql.ast.tree.from.FunctionTableGroup;
 import org.hibernate.sql.ast.tree.from.StandardTableGroup;
 import org.hibernate.sql.ast.tree.from.TableGroup;
-import org.hibernate.sql.ast.tree.from.TableGroupJoin;
 import org.hibernate.sql.ast.tree.from.TableGroupProducer;
 import org.hibernate.sql.ast.tree.predicate.ComparisonPredicate;
 import org.hibernate.sql.ast.tree.predicate.NullnessPredicate;
@@ -136,13 +138,19 @@ public class HANAUnnestFunction extends UnnestFunction {
 							final TableGroup parentTableGroup = querySpec.getFromClause().queryTableGroups(
 									tg -> tg.findTableGroupJoin( functionTableGroup ) == null ? null : tg
 							);
-							final TableGroupJoin join = parentTableGroup.findTableGroupJoin( functionTableGroup );
+							final PredicateContainer predicateContainer;
+							if ( parentTableGroup != null ) {
+								predicateContainer = parentTableGroup.findTableGroupJoin( functionTableGroup );
+							}
+							else {
+								predicateContainer = querySpec;
+							}
 							final Expression lhs = createExpression( tableQualifier, idColumns );
 							final Expression rhs = createExpression(
 									functionTableGroup.getPrimaryTableReference().getIdentificationVariable(),
 									idColumns
 							);
-							join.applyPredicate( new ComparisonPredicate( lhs, ComparisonOperator.EQUAL, rhs ) );
+							predicateContainer.applyPredicate( new ComparisonPredicate( lhs, ComparisonOperator.EQUAL, rhs ) );
 
 							final String tableName = cteName;
 							final List<CteColumn> cteColumns = List.of(
@@ -175,10 +183,14 @@ public class HANAUnnestFunction extends UnnestFunction {
 								wrapperExpression = new JsonWrapperExpression( idColumns, tableQualifier, argument );
 							}
 							cteQuery.getSelectClause().addSqlSelection( new SqlSelectionImpl( wrapperExpression ) );
-							cteContainer.addCteStatement( new CteStatement(
+							final CteStatement cteStatement = new CteStatement(
 									new CteTable( tableName, cteColumns ),
-									new SelectStatement( cteQuery )
-							) );
+									new SelectStatement( cteQuery ),
+									// We need the CTE to be rendered as such, since we refer to the "table" name,
+									// so we add this hint to prevent inlining
+									CteMaterialization.NOT_MATERIALIZED
+							);
+							cteContainer.addCteStatement( cteStatement );
 							sqlArguments.set( 0, new TableColumnReferenceExpression( argument, tableName, idColumns ) );
 							return querySpec;
 						} );
@@ -449,14 +461,19 @@ public class HANAUnnestFunction extends UnnestFunction {
 	protected String getDdlType(SqlTypedMapping sqlTypedMapping, int containerSqlTypeCode, SqlAstTranslator<?> translator) {
 		final String ddlType = super.getDdlType( sqlTypedMapping, containerSqlTypeCode, translator );
 		if ( containerSqlTypeCode == SqlTypes.JSON_ARRAY ) {
-			return HANAJsonValueFunction.jsonValueReturningType( ddlType );
+			return HANAJsonValueFunction.jsonValueReturningType( ddlType, isCloud( translator ) );
 		}
 		else if ( containerSqlTypeCode == SqlTypes.XML_ARRAY ) {
-			return HANAXmlTableFunction.xmlValueReturningType( sqlTypedMapping, ddlType );
+			return HANAXmlTableFunction.xmlValueReturningType( sqlTypedMapping, ddlType, isCloud( translator ) );
 		}
 		else {
 			return ddlType;
 		}
+	}
+
+	private static boolean isCloud(SqlAstTranslator<?> translator) {
+		return translator.getSessionFactory().getJdbcServices().getDialect() instanceof HANADialect hanaDialect
+			&& hanaDialect.isCloud();
 	}
 
 	@Override

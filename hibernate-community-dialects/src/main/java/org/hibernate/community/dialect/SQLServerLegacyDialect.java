@@ -89,6 +89,7 @@ import org.hibernate.type.BasicTypeRegistry;
 import org.hibernate.type.StandardBasicTypes;
 import org.hibernate.type.descriptor.java.JavaType;
 import org.hibernate.type.descriptor.java.PrimitiveByteArrayJavaType;
+import org.hibernate.type.descriptor.jdbc.ArrayJdbcType;
 import org.hibernate.type.descriptor.jdbc.JdbcType;
 import org.hibernate.type.descriptor.jdbc.TimestampUtcAsJdbcTimestampJdbcType;
 import org.hibernate.type.descriptor.jdbc.TinyIntAsSmallIntJdbcType;
@@ -163,7 +164,10 @@ public class SQLServerLegacyDialect extends AbstractTransactSQLDialect {
 				Integer precision,
 				Integer scale,
 				Long length) {
-			switch ( jdbcType.getDdlTypeCode() ) {
+			final JdbcType elementJdbcType = jdbcType instanceof ArrayJdbcType arrayJdbcType
+				? arrayJdbcType.getElementJdbcType()
+				: jdbcType;
+			switch ( elementJdbcType.getDdlTypeCode() ) {
 				case BLOB:
 				case CLOB:
 				case NCLOB:
@@ -923,6 +927,16 @@ public class SQLServerLegacyDialect extends AbstractTransactSQLDialect {
 	@Override
 	public int getDefaultTimestampPrecision() {
 		return 7;
+	}
+
+	@Override
+	public int getMaxTimestampPrecision() {
+		return 7;
+	}
+
+	@Override
+	public boolean roundsToMaxPrecisionFirst() {
+		return true;
 	}
 
 	@Override

@@ -70,7 +70,7 @@ gradlePlugin {
 			implementationClass = "org.hibernate.orm.tooling.gradle.HibernateOrmPlugin"
 			displayName = 'Gradle plugin for Hibernate ORM'
 			description = 'Applies Hibernate aspects into the build'
-			tags = ['hibernate','orm','bytecode','enhancement','bytebuddy','reverse engineering','reveng','generation']
+			tags = ['hibernate','orm','bytecode','enhancement','bytebuddy','reverse-engineering','reveng','generation']
 		}
 	}
 }
@@ -78,6 +78,13 @@ gradlePlugin {
 tasks.withType(AbstractArchiveTask).configureEach {
 	preserveFileTimestamps = false
 	reproducibleFileOrder = true
+}
+
+// TestKit launches separate Gradle builds; pass them the same repository mirror configuration.
+tasks.withType(Test).configureEach {
+    def mirrorInitScript = rootProject.file('gradle/init.gradle')
+    inputs.file(mirrorInitScript)
+    systemProperty 'hibernate.test.mirrorInitScript', mirrorInitScript.absolutePath
 }
 
 test {

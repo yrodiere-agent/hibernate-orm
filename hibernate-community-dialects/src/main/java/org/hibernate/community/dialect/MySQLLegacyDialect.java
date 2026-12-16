@@ -39,6 +39,7 @@ import org.hibernate.dialect.temptable.TemporaryTableKind;
 import org.hibernate.dialect.temptable.TemporaryTableStrategy;
 import org.hibernate.dialect.type.MySQLCastingJsonArrayJdbcTypeConstructor;
 import org.hibernate.dialect.type.MySQLCastingJsonJdbcType;
+import org.hibernate.dialect.type.MySQLVarbinaryJdbcType;
 import org.hibernate.engine.jdbc.Size;
 import org.hibernate.engine.jdbc.dialect.spi.DialectResolutionInfo;
 import org.hibernate.engine.jdbc.env.spi.IdentifierCaseStrategy;
@@ -79,6 +80,7 @@ import org.hibernate.type.NullType;
 import org.hibernate.type.SqlTypes;
 import org.hibernate.type.StandardBasicTypes;
 import org.hibernate.type.descriptor.java.JavaType;
+import org.hibernate.type.descriptor.jdbc.ArrayJdbcType;
 import org.hibernate.type.descriptor.jdbc.JdbcType;
 import org.hibernate.type.descriptor.jdbc.NullJdbcType;
 import org.hibernate.type.descriptor.jdbc.spi.JdbcTypeRegistry;
@@ -141,7 +143,10 @@ public class MySQLLegacyDialect extends Dialect {
 				Integer precision,
 				Integer scale,
 				Long length) {
-			switch ( jdbcType.getDefaultSqlTypeCode() ) {
+			final JdbcType elementJdbcType = jdbcType instanceof ArrayJdbcType arrayJdbcType
+				? arrayJdbcType.getElementJdbcType()
+				: jdbcType;
+			switch ( elementJdbcType.getDefaultSqlTypeCode() ) {
 				case Types.BIT:
 					// MySQL allows BIT with a length up to 64 (less the default length 255)
 					if ( length != null ) {
@@ -301,9 +306,9 @@ public class MySQLLegacyDialect extends Dialect {
 				//but don't just return 'decimal' because
 				//the default scale is 0 (no decimal places)
 				return getMySQLVersion().isSameOrAfter( 8, 0, 17 )
-					// In newer versions of MySQL, casting to float/double is supported
-					? super.castType( sqlTypeCode )
-					: "decimal($p,$s)";
+						// In newer versions of MySQL, casting to float/double is supported
+						? super.castType( sqlTypeCode )
+						: "decimal($p,$s)";
 			case CHAR:
 			case NCHAR:
 			case VARCHAR:
@@ -379,7 +384,7 @@ public class MySQLLegacyDialect extends Dialect {
 								VARBINARY,
 								CapacityDependentDdlType.LobKind.BIGGEST_LOB,
 								columnType( BLOB ),
-								columnType( BINARY ),
+								castType( VARBINARY ),
 								castType( BINARY ),
 								this
 						)
@@ -746,6 +751,8 @@ public class MySQLLegacyDialect extends Dialect {
 			jdbcTypeRegistry.addDescriptorIfAbsent( SqlTypes.JSON, MySQLCastingJsonJdbcType.INSTANCE );
 			jdbcTypeRegistry.addTypeConstructorIfAbsent( MySQLCastingJsonArrayJdbcTypeConstructor.INSTANCE );
 		}
+		// Custom VARBINARY type that allows casting with a size
+		typeContributions.contributeJdbcType( MySQLVarbinaryJdbcType.INSTANCE );
 
 		// MySQL requires a custom binder for binding untyped nulls with the NULL type
 		typeContributions.contributeJdbcType( NullJdbcType.INSTANCE );
@@ -787,6 +794,13 @@ public class MySQLLegacyDialect extends Dialect {
 					// MySQL/MariaDB don't support casting to bit
 					return "abs(sign(?1))";
 			}
+		}
+		else if ( !getMySQLVersion().isSameOrAfter( 8, 0, 17 )
+				&& ( to == CastType.DOUBLE || to == CastType.FLOAT ) ) {
+			// Old MySQL version don't let you cast to DOUBLE/FLOAT
+			// so cast to the biggest decimal and then turn the value into an actual double
+			// by casting to char and adding 0.0
+			return "(0.0+cast(cast(?1 as decimal(65,30)) as char))";
 		}
 		return super.castPattern( from, to );
 	}
@@ -1245,6 +1259,12 @@ public class MySQLLegacyDialect extends Dialect {
 	@Override
 	public void appendLiteral(SqlAppender appender, String literal) {
 		appender.appendSql( '\'' );
+		appendLiteralContent( appender, literal );
+		appender.appendSql( '\'' );
+	}
+
+	@Override
+	public void appendLiteralContent(SqlAppender appender, String literal) {
 		for ( int i = 0; i < literal.length(); i++ ) {
 			final char c = literal.charAt( i );
 			switch ( c ) {
@@ -1252,12 +1272,14 @@ public class MySQLLegacyDialect extends Dialect {
 					appender.appendSql( '\'' );
 					break;
 				case '\\':
-					appender.appendSql( '\\' );
+					if ( !noBackslashEscapesEnabled ) {
+						// See https://dev.mysql.com/doc/refman/8.0/en/sql-mode.html#sqlmode_no_backslash_escapes
+						appender.appendSql( '\\' );
+					}
 					break;
 			}
 			appender.appendSql( c );
 		}
-		appender.appendSql( '\'' );
 	}
 
 	@Override

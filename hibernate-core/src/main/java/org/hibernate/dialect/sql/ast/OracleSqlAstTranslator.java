@@ -18,6 +18,7 @@ import org.hibernate.metamodel.mapping.EntityIdentifierMapping;
 import org.hibernate.metamodel.mapping.EntityMappingType;
 import org.hibernate.metamodel.mapping.JdbcMappingContainer;
 import org.hibernate.metamodel.mapping.ModelPart;
+import org.hibernate.metamodel.mapping.SqlTypedMapping;
 import org.hibernate.query.IllegalQueryOperationException;
 import org.hibernate.query.sqm.tuple.internal.AnonymousTupleTableGroupProducer;
 import org.hibernate.query.sqm.ComparisonOperator;
@@ -27,7 +28,7 @@ import org.hibernate.query.common.FrameKind;
 import org.hibernate.query.sqm.sql.internal.SqmPathInterpretation;
 import org.hibernate.sql.ast.Clause;
 import org.hibernate.sql.ast.SqlAstNodeRenderingMode;
-import org.hibernate.sql.ast.spi.SqlAstTranslatorWithUpsert;
+import org.hibernate.sql.ast.spi.SqlAstTranslatorWithMerge;
 import org.hibernate.sql.ast.spi.SqlSelection;
 import org.hibernate.sql.ast.tree.SqlAstNode;
 import org.hibernate.sql.ast.tree.Statement;
@@ -76,7 +77,7 @@ import org.hibernate.type.descriptor.jdbc.JdbcType;
  * @author Christian Beikov
  * @author Loïc Lefèvre
  */
-public class OracleSqlAstTranslator<T extends JdbcOperation> extends SqlAstTranslatorWithUpsert<T> {
+public class OracleSqlAstTranslator<T extends JdbcOperation> extends SqlAstTranslatorWithMerge<T> {
 
 	public OracleSqlAstTranslator(SessionFactoryImplementor sessionFactory, Statement statement) {
 		super( sessionFactory, statement );
@@ -84,7 +85,9 @@ public class OracleSqlAstTranslator<T extends JdbcOperation> extends SqlAstTrans
 
 	@Override
 	protected void visitInsertStatementOnly(InsertSelectStatement statement) {
-		if ( statement.getConflictClause() == null || statement.getConflictClause().isDoNothing() ) {
+		if ( statement.getConflictClause() == null
+			|| statement.getConflictClause().isDoNothing()
+				&& statement.getConflictClause().getConstraintColumnNames().isEmpty() ) {
 			// Render plain insert statement and possibly run into unique constraint violation
 			super.visitInsertStatementOnly( statement );
 		}
@@ -549,6 +552,18 @@ public class OracleSqlAstTranslator<T extends JdbcOperation> extends SqlAstTrans
 				rhs.accept( this );
 				appendSql( "),'/*[local-name()=''xdiff'']/*')" );
 				break;
+			case SqlTypes.VARCHAR:
+			case SqlTypes.NVARCHAR:
+			case SqlTypes.LONG32VARCHAR:
+			case SqlTypes.LONG32NVARCHAR:
+			case SqlTypes.VARBINARY:
+			case SqlTypes.LONG32VARBINARY:
+				// Some mappings can also turn into LOBs if the size is big enough
+				if ( !(lhsExpressionType instanceof SqlTypedMapping sqlTypedMapping) || !sqlTypedMapping.isLob() ) {
+					renderComparisonEmulateDecode( lhs, operator, rhs );
+					break;
+				}
+				// Fall-through intended
 			case SqlTypes.CLOB:
 			case SqlTypes.NCLOB:
 			case SqlTypes.BLOB:
@@ -559,7 +574,13 @@ public class OracleSqlAstTranslator<T extends JdbcOperation> extends SqlAstTrans
 						appendSql( "0=" );
 						break;
 					case NOT_EQUAL:
-						appendSql( "-1=" );
+						appendSql( "0<>" );
+						break;
+					case NOT_DISTINCT_FROM:
+						appendSql( "0=coalesce(" );
+						break;
+					case DISTINCT_FROM:
+						appendSql( "0<>coalesce(" );
 						break;
 					default:
 						renderComparisonEmulateDecode( lhs, operator, rhs );
@@ -570,6 +591,16 @@ public class OracleSqlAstTranslator<T extends JdbcOperation> extends SqlAstTrans
 				appendSql( ',' );
 				rhs.accept( this );
 				appendSql( ')' );
+				switch ( operator ) {
+					case NOT_DISTINCT_FROM:
+					case DISTINCT_FROM:
+						appendSql( ",case when " );
+						lhs.accept( this );
+						appendSql( " is null and " );
+						rhs.accept( this );
+						appendSql( " is null then 0 end)" );
+						break;
+				}
 				break;
 			case SqlTypes.ARRAY:
 				final String arrayTypeName = ( (OracleArrayJdbcType) jdbcType ).getSqlTypeName();
@@ -740,42 +771,140 @@ public class OracleSqlAstTranslator<T extends JdbcOperation> extends SqlAstTrans
 	}
 
 	@Override
+	protected void renderMergeStatement(OptionalTableUpdate optionalTableUpdate) {
+		//
+		// merge into <target-table> as t
+		// using (select col_1, col_2, ... from dual) as s
+		// on (t.key = s.key)
+		// when not matched
+		//	 then insert ...
+		// when matched
+		//      and s.col_1 is null
+		//	    and s.col_2 is null
+		//		and ...
+		//   then delete
+		// when matched
+		//   then update ...
+
+		// `merge into <target-table> [as] t`
+		renderMergeInto( optionalTableUpdate );
+		appendSql( ' ' );
+
+		// using (select col_1, col_2, ... from dual) as s
+		renderMergeUsing( optionalTableUpdate );
+		appendSql( ' ' );
+
+		// on (t.key = s.key)
+		renderMergeOn( optionalTableUpdate );
+		appendSql( ' ' );
+
+		// when not matched
+		//	 then insert ...
+		renderMergeInsert( optionalTableUpdate );
+		appendSql( ' ' );
+
+		// when matched
+		//   then update ... where ...
+		renderMergeUpdate( optionalTableUpdate );
+
+		if ( optionalTableUpdate.getMutatingTable().isOptional() ) {
+			// delete
+			//      where s.col_1 is null
+			//	      and s.col_2 is null
+			//		  and ...
+			renderMergeDelete( optionalTableUpdate );
+		}
+	}
+
+	@Override
 	protected void renderMergeTargetAlias() {
-		appendSql( " t" );
+		appendSql( "t" );
 	}
 
 	@Override
 	protected void renderMergeSourceAlias() {
-		appendSql( " s" );
+		appendSql( "s" );
+	}
+
+	private static final String MERGE_ACTION = "hib_merge_action";
+
+	@Override
+	protected void renderMergeUsingQuery(OptionalTableUpdate optionalTableUpdate) {
+		if ( optionalTableUpdate.getMutatingTable().isOptional() ) {
+			appendSql( "select s.*,case when" );
+			String separator = " ";
+			for ( ColumnValueBinding valueBinding : optionalTableUpdate.getValueBindings() ) {
+				appendSql( separator );
+				appendSql( "s." );
+				appendSql( valueBinding.getColumnReference().getColumnExpression() );
+				appendSql( " is not null" );
+				separator = " or ";
+			}
+			appendSql( " then 1 else 0 end " );
+			appendSql( MERGE_ACTION );
+			appendSql( " from (" );
+			super.renderMergeUsingQuery( optionalTableUpdate );
+			appendSql( ") s" );
+		}
+		else {
+			super.renderMergeUsingQuery( optionalTableUpdate );
+		}
 	}
 
 	@Override
-	protected void renderMergeSource(OptionalTableUpdate optionalTableUpdate) {
+	protected void renderMergeUpdate(OptionalTableUpdate optionalTableUpdate) {
 		final List<ColumnValueBinding> valueBindings = optionalTableUpdate.getValueBindings();
-		final List<ColumnValueBinding> keyBindings = optionalTableUpdate.getKeyBindings();
+		final List<ColumnValueBinding> optimisticLockBindings = optionalTableUpdate.getOptimisticLockBindings();
 
-		appendSql( "(select " );
-
-		for ( int i = 0; i < keyBindings.size(); i++ ) {
-			final ColumnValueBinding keyBinding = keyBindings.get( i );
-			if ( i > 0 ) {
-				appendSql( ", " );
+		if ( valueBindings.stream().anyMatch( ColumnValueBinding::isAttributeUpdatable ) ) {
+			appendSql( "when matched then update set" );
+			char separatorChar = ' ';
+			for ( ColumnValueBinding binding : valueBindings ) {
+				if ( binding.isAttributeUpdatable() ) {
+					appendSql( separatorChar );
+					binding.getColumnReference().appendColumnForWrite( this, null );
+					appendSql( '=' );
+					if ( optionalTableUpdate.getMutatingTable().isOptional() ) {
+						appendSql( "case when s." );
+						appendSql( MERGE_ACTION );
+						appendSql( "=1 then " );
+						binding.getColumnReference().appendColumnForWrite( this, "s" );
+						appendSql( " else " );
+						binding.getColumnReference().appendColumnForWrite( this, null );
+						appendSql( " end" );
+					}
+					else {
+						binding.getColumnReference().appendColumnForWrite( this, "s" );
+					}
+					separatorChar = COMMA_SEPARATOR_CHAR;
+				}
 			}
-			renderCasted( keyBinding.getValueExpression() );
-			appendSql( " " );
-			appendSql( keyBinding.getColumnReference().getColumnExpression() );
+			String separator = " where ";
+			for ( ColumnValueBinding optimisticLockBinding : optimisticLockBindings ) {
+				appendSql( separator );
+				if ( renderTenantRestriction( optimisticLockBinding, "t" ) ) {
+					continue;
+				}
+				optimisticLockBinding.getColumnReference().appendReadExpression( this, "t" );
+				appendSql('=');
+				optimisticLockBinding.getValueExpression().accept( this );
+				separator = " and ";
+			}
 		}
-		for ( int i = 0; i < valueBindings.size(); i++ ) {
-			appendSql( ", " );
-			final ColumnValueBinding valueBinding = valueBindings.get( i );
-			renderCasted( valueBinding.getValueExpression() );
-			appendSql( " " );
-			appendSql( valueBinding.getColumnReference().getColumnExpression() );
-		}
+	}
 
-		appendSql( getFromDualForSelectOnly() );
-		appendSql( ")" );
-
-		renderMergeSourceAlias();
+	@Override
+	protected void renderMergeDelete(OptionalTableUpdate optionalTableUpdate) {
+		appendSql( " delete where s." );
+		appendSql( MERGE_ACTION );
+		appendSql( "=0" );
+		// On Oracle, a delete is considered only after matching the update condition, so no need to check version again
+//		for ( ColumnValueBinding optimisticLockBinding : optionalTableUpdate.getOptimisticLockBindings() ) {
+//			appendSql( separator );
+//			optimisticLockBinding.getColumnReference().appendReadExpression( this, "t" );
+//			appendSql('=');
+//			optimisticLockBinding.getValueExpression().accept( this );
+//			separator = " and ";
+//		}
 	}
 }

@@ -293,6 +293,9 @@ public class SpannerSqlAstTranslator<T extends JdbcOperation> extends AbstractSq
 			if ( tableUpdate.getNumberOfOptimisticLockBindings() > 0 ) {
 				tableUpdate.forEachOptimisticLockBinding( (position, columnValueBinding) -> {
 					appendSql( " and " );
+					if ( renderTenantRestriction( columnValueBinding, alias ) ) {
+						return;
+					}
 					appendSql( alias + "." );
 					appendSql( columnValueBinding.getColumnReference().getColumnExpression() );
 					if ( columnValueBinding.getValueExpression() == null
@@ -308,16 +311,6 @@ public class SpannerSqlAstTranslator<T extends JdbcOperation> extends AbstractSq
 		}
 		finally {
 			getClauseStack().pop();
-		}
-	}
-
-	private void applySqlComment(String comment) {
-		if ( getSessionFactory().getSessionFactoryOptions().isCommentsEnabled() ) {
-			if ( comment != null ) {
-				appendSql( "/* " );
-				appendSql( org.hibernate.dialect.Dialect.escapeComment( comment ) );
-				appendSql( " */" );
-			}
 		}
 	}
 

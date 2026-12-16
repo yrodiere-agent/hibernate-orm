@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
+import org.hibernate.dialect.aggregate.HANAAggregateSupport;
+import org.hibernate.metamodel.mapping.JdbcMappingContainer;
 import org.hibernate.metamodel.model.domain.ReturnableType;
 import org.hibernate.sql.ast.SqlAstTranslator;
 import org.hibernate.sql.ast.spi.SqlAppender;
@@ -15,6 +17,8 @@ import org.hibernate.sql.ast.tree.SqlAstNode;
 import org.hibernate.sql.ast.tree.expression.Expression;
 import org.hibernate.sql.ast.tree.expression.JsonNullBehavior;
 import org.hibernate.type.spi.TypeConfiguration;
+
+import static org.hibernate.internal.util.QuotingHelper.*;
 
 /**
  * SAP HANA json_object function.
@@ -59,7 +63,13 @@ public class HANAJsonObjectFunction extends JsonObjectFunction {
 		sqlAppender.appendSql( ')' );
 	}
 
-	private static void replaceJsonArgumentsEscaping(
+	@Override
+	protected void renderValue(SqlAppender sqlAppender, SqlAstNode value, SqlAstTranslator<?> walker) {
+		final JdbcMappingContainer expressionType = ( (Expression) value ).getExpressionType();
+		HANAAggregateSupport.appendJsonWriteExpression( sqlAppender, () -> value.accept( walker ), expressionType.getSingleJdbcMapping() );
+	}
+
+	private void replaceJsonArgumentsEscaping(
 			SqlAppender sqlAppender,
 			List<? extends SqlAstNode> sqlAstArguments,
 			SqlAstTranslator<?> walker,
@@ -70,13 +80,13 @@ public class HANAJsonObjectFunction extends JsonObjectFunction {
 
 		if ( jsonArg < jsonArgumentFields.size() ) {
 			// Take the substring before the match
-			sqlAppender.appendSql( "select substring(t.x, 1, locate_regexpr(r.x in t.x) - 2)" );
+			sqlAppender.appendSql( "select substring(t.jsonresult, 1, locate_regexpr(r.x in t.jsonresult) - 2)" );
 
 			// The match itself after replacing double backslashes and backslash escaped quotes
-			sqlAppender.appendSql( "|| replace(replace(substr_regexpr(r.x in t.x),'\\\\','\\'),'\\\"','\"')" );
+			sqlAppender.appendSql( "|| replace(replace(substr_regexpr(r.x in t.jsonresult),'\\\\','\\'),'\\\"','\"')" );
 
 			// And the rest of the string after the match
-			sqlAppender.appendSql( "|| substring(t.x, locate_regexpr(r.x in t.x) + length(substr_regexpr(r.x in t.x)) + 1) x");
+			sqlAppender.appendSql( "|| substring(t.jsonresult, locate_regexpr(r.x in t.jsonresult) + length(substr_regexpr(r.x in t.jsonresult)) + 1) jsonresult");
 
 			sqlAppender.appendSql( " from (" );
 			replaceJsonArgumentsEscaping(
@@ -95,13 +105,13 @@ public class HANAJsonObjectFunction extends JsonObjectFunction {
 			sqlAppender.appendSql( "' x from sys.dummy) r" );
 		}
 		else {
-			sqlAppender.appendSql( "select t.jsonresult x from (select" );
+			sqlAppender.appendSql( "select " );
 			char separator = ' ';
 			for ( int i = 0; i < argumentsCount; i += 2 ) {
 				sqlAppender.appendSql( separator );
 				final SqlAstNode key = sqlAstArguments.get( i );
 				final SqlAstNode value = sqlAstArguments.get( i + 1 );
-				value.accept( walker );
+				renderValue( sqlAppender, value, walker );
 				sqlAppender.appendSql( ' ' );
 				final String literalValue = walker.getLiteralValue( (Expression) key );
 				sqlAppender.appendDoubleQuoteEscapedString( literalValue );
@@ -111,7 +121,7 @@ public class HANAJsonObjectFunction extends JsonObjectFunction {
 			if ( nullBehavior == JsonNullBehavior.NULL ) {
 				sqlAppender.appendSql( ",'omitnull'='no'" );
 			}
-			sqlAppender.appendSql( ")) t" );
+			sqlAppender.appendSql( ')' );
 		}
 	}
 
@@ -120,9 +130,12 @@ public class HANAJsonObjectFunction extends JsonObjectFunction {
 			int argumentsCount,
 			SqlAstTranslator<?> walker) {
 		final ArrayList<String> jsonArgumentIndexes = new ArrayList<>();
+		final StringBuilder sb = new StringBuilder();
 		for ( int i = 0; i < argumentsCount; i += 2 ) {
 			if ( ExpressionTypeHelper.isJson( sqlAstArguments.get( i + 1 ) ) ) {
-				jsonArgumentIndexes.add( walker.getLiteralValue( (Expression) sqlAstArguments.get( i ) )  );
+				sb.setLength( 0 );
+				appendSingleQuoteEscapedString( sb, walker.getLiteralValue( (Expression) sqlAstArguments.get( i ) ) );
+				jsonArgumentIndexes.add( sb.substring( 1, sb.length() - 1 ) );
 			}
 		}
 		return jsonArgumentIndexes;
