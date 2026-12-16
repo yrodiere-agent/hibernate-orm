@@ -11,6 +11,7 @@ import org.hibernate.HibernateException;
 import org.hibernate.JDBCException;
 import org.hibernate.cfg.QuerySettings;
 import org.hibernate.dialect.MariaDBDialect;
+import org.hibernate.dialect.SQLServerDialect;
 import org.hibernate.sql.exec.ExecutionException;
 
 import org.hibernate.testing.orm.junit.DialectFeatureChecks;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.Test;
 
 import jakarta.persistence.Tuple;
 
+import static org.hibernate.orm.test.function.json.JsonTestHelper.assertNoInjection;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -34,8 +36,8 @@ import static org.junit.jupiter.api.Assertions.fail;
  * @author Christian Beikov
  */
 @DomainModel(annotatedClasses = EntityWithJson.class)
-@SessionFactory
 @ServiceRegistry(settings = @Setting(name = QuerySettings.JSON_FUNCTIONS_ENABLED, value = "true"))
+@SessionFactory(useCollectingStatementInspector = true)
 @RequiresDialectFeature( feature = DialectFeatureChecks.SupportsJsonQuery.class)
 public class JsonQueryTest {
 
@@ -128,6 +130,86 @@ public class JsonQueryTest {
 					throw e;
 				}
 			}
+		} );
+	}
+
+	@Test
+	@SkipForDialect(dialectClass = SQLServerDialect.class, reason = "SQL Server implementation requires parsing the JSON path with our limited parser")
+	public void testPathInjection(SessionFactoryScope scope) {
+		assertNoInjection( scope, em -> {
+			em.createQuery( "select json_query(e.json, :path) from EntityWithJson e", Tuple.class )
+					.setParameter( "path", "$'--" )
+					.getResultList();
+		} );
+	}
+
+	@Test
+	public void testPassingInjection(SessionFactoryScope scope) {
+		assertNoInjection( scope, em -> {
+			em.createQuery( "select json_query(e.json, '$[$a]' passing :val as a) from EntityWithJson e", Tuple.class )
+					.setParameter( "val", "'--" )
+					.getResultList();
+		} );
+	}
+
+	@Test
+	@RequiresDialectFeature( feature = DialectFeatureChecks.SupportsJsonValueErrorBehavior.class)
+	public void testPassingInjectionError(SessionFactoryScope scope) {
+		assertNoInjection( scope, em -> {
+			em.createQuery( "select json_query(e.json, '$[$a]' passing :val as a error on empty) from EntityWithJson e", Tuple.class )
+					.setParameter( "val", "'--" )
+					.getResultList();
+		} );
+	}
+
+	@Test
+	@SkipForDialect(dialectClass = SQLServerDialect.class, reason = "SQL Server implementation requires parsing the JSON path with our limited parser")
+	public void testPathPassingInjection(SessionFactoryScope scope) {
+		assertNoInjection( scope, em -> {
+			em.createQuery( "select json_query(e.json, :path passing :val as a) from EntityWithJson e", Tuple.class )
+					.setParameter( "path", "$'--" )
+					.setParameter( "val", "'--" )
+					.getResultList();
+		} );
+	}
+
+	@Test
+	@SkipForDialect(dialectClass = SQLServerDialect.class, reason = "SQL Server implementation requires parsing the JSON path with our limited parser")
+	public void testPathBackslashInjection(SessionFactoryScope scope) {
+		assertNoInjection( scope, em -> {
+			em.createQuery( "select json_query(e.json, :path) from EntityWithJson e", Tuple.class )
+					.setParameter( "path", "$\\'--" )
+					.getResultList();
+		} );
+	}
+
+	@Test
+	public void testPassingBackslashInjection(SessionFactoryScope scope) {
+		assertNoInjection( scope, em -> {
+			em.createQuery( "select json_query(e.json, '$[$a]' passing :val as a) from EntityWithJson e", Tuple.class )
+					.setParameter( "val", "\\'--" )
+					.getResultList();
+		} );
+	}
+
+	@Test
+	@RequiresDialectFeature(feature = DialectFeatureChecks.SupportsJsonValueErrorBehavior.class)
+	public void testPassingBackslashInjectionError(SessionFactoryScope scope) {
+		assertNoInjection( scope, em -> {
+			em.createQuery( "select json_query(e.json, '$[$a]' passing :val as a error on empty) from EntityWithJson e", Tuple.class )
+					.setParameter( "val", "\\'--" )
+					.getResultList();
+		} );
+	}
+
+	@Test
+	@SkipForDialect(dialectClass = SQLServerDialect.class, reason = "SQL Server implementation requires parsing the JSON path with our limited parser")
+	public void testPathPassingBackslashInjection(SessionFactoryScope scope) {
+		assertNoInjection( scope, em -> {
+			em.createQuery( "select json_query(e.json, :path passing :val as a) from EntityWithJson e", Tuple.class )
+					.setParameter( "path", "$\\'--" )
+					.setParameter( "val", "\\'--" )
+					.getResultList();
 		} );
 	}
 

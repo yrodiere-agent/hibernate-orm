@@ -17,39 +17,59 @@ Continuous integration is split across two platforms:
 
 ### Tips
 
-The Hibernate ORM build can use a mirror instead of Maven central.
-To do so, set the `MAVEN_MIRROR` environment variable to the URL of your mirror,
-e.g. `http://something-on-aws.com/path/to/repo`.
-The mirror can use unsecure HTTP, but obviously that exposes you to MITM attacks unless the build runs in a completely isolated network.
+The Hibernate ORM build can use mirrors instead of public repositories.
+The mirror configuration is in `gradle/init.gradle`, applied to CI builds with `-Igradle/init.gradle`.
+Each mirror is activated independently when its `MIRROR_*_URL` property is set.
+
+Supported mirrors (each with `_URL`, `_USERNAME`, `_PASSWORD`, `_FALLBACK` suffixes):
+
+| Prefix                            | Repository              |
+|-----------------------------------|-------------------------|
+| `MIRROR_MAVEN_CENTRAL`            | Maven Central           |
+| `MIRROR_MAVEN_CENTRAL_SNAPSHOTS`  | Central Portal Snapshots|
+| `MIRROR_GRADLE_PLUGIN_PORTAL`     | Gradle Plugin Portal    |
+
+For example, to mirror Maven Central set `MIRROR_MAVEN_CENTRAL_URL` via any of
+(in order of precedence):
+* System property: `-DMIRROR_MAVEN_CENTRAL_URL=<url>`
+* Environment variable: `MIRROR_MAVEN_CENTRAL_URL=<url>`
+
+Optional properties (same resolution order per mirror):
+* `*_USERNAME` / `*_PASSWORD` — mirror credentials
+* `*_FALLBACK` — set to `true` to also keep the original repo as a fallback
+
+Note: Gradle project properties (`-P`) are not supported because they don't
+propagate to included builds (`local-build-plugins`).
 
 ### GitHub Actions workflows
 
-TODO: describe the workflows available.
+[CI](.github/workflows/ci.yml) runs the database and JDK matrices on every pull request, on fork branch pushes (except Dependabot), and on manual dispatch.
+[Nightly](.github/workflows/nightly.yml) runs the regular PR checks except the dedicated formatting job, and also checks build reproducibility. Use the `tidb` PR label to test TiDB. Nightly uses GitHub-hosted runners for the build matrix and the persistence TCK.
 
-### Jenkins main pipeline
+The regular CI persistence TCK runner is selected by the repository custom property `RUNNER_TCK` (default `ubuntu-latest`). Formatting checks use `RUNNER_FORMATTING` (default `ubuntu-slim`).
 
-https://ci.hibernate.org/job/hibernate-orm-pipeline/
+CI runs the Jakarta Persistence 3.2 TCK against PostgreSQL on pull requests. To test a staged TCK, dispatch CI on this branch with its ZIP URL and SHA-256. Download the reports from the workflow run’s artifacts.
 
-This job takes care of testing additional DBs for:
+[Quarkus compatibility](.github/workflows/quarkus.yml) tests this checkout against Quarkus 3.33.
+Select **Run Quarkus compatibility tests** when dispatching CI, or apply the `quarkus` label
+before the next PR build. It runs one JVM suite and six native suites covering the ORM integrations.
+Set the repository custom property `RUNNER_QUARKUS` to select the runner for preparation and all seven test jobs. It defaults to `ubuntu-latest`.
 
-* Primary branch builds
-* Pull request builds
+### Jenkins jobs
 
-It is generally triggered on push,
-but can also be triggered manually,
-which is particularly useful to test more environments on a pull request.
+The [main pipeline](Jenkinsfile) runs environments requiring dedicated infrastructure.
 
-See [Jenkinsfile](Jenkinsfile) for the job definition. 
+### Publishing workflow
 
-### Release pipeline
+Use [Publish release or snapshot](https://github.com/hibernate/hibernate-orm/actions/workflows/publish.yml)
+to request a release, dry run, or snapshot. The project workflow submits the request
+and links to its deployment status. That status links to the publishing run in
+`hibernate/.github`. Scheduled releases and snapshots also start here and appear in the
+project's Actions history.
 
-https://ci.hibernate.org/job/hibernate-orm-release/
-
-This job takes care of releases. It is triggered manually.
-
-See [ci/release/Jenkinsfile](ci/release/Jenkinsfile) for the job definition.
-
-See [Releasing](#releasing) for more information.
+See [Releasing](#releasing) for the maintainer steps and the
+[shared publishing guide](https://github.com/hibernate/.github/blob/main/PUBLISHING.md)
+for the workflow design and App setup.
 
 ## <a id="releasing"></a> Releasing
 
@@ -61,22 +81,21 @@ If you're looking for information about how to release Hibernate ORM, read on.
 
 ### Automated releases
 
-On select maintenance branches (`6.2`, `6.4`, `7.0`, ...),
-micro releases (`x.y.1`, `x.y.2`, ...) are performed on weekends
-if, since the last release, commits were pushed with a message starting with `[HHH-` or `HHH-` --
-which is taken as "someone fixed something worthy of a Jira issue".
+When scheduled releases are enabled for ORM, on maintenance branches opted in to the
+[shared publishing configuration](https://github.com/hibernate/.github/blob/main/project-config.yml),
+the schedule in `hibernate/.github` runs micro releases on weekends when commits starting
+with `[HHH-` or `HHH-` have been pushed since the last release.
 
 Make sure to assign fix versions properly in Jira when merging pull requests.
+No announcements are expected for these releases.
 
-No announcements are expected for such releases:
-neither through X, blog posts, or email.
+When enabled for ORM, the nightly snapshot schedule in `hibernate/.github` selects recently updated branches.
+Maintainers can also request a snapshot manually for a configured branch.
 
 ### Manual releases
 
-On `main` and some maintenance branches (`6.5`, ...),
-automated releases are disabled.
-
-You must perform releases by manually triggering a CI job.
+Use a manual release for `main`, for branches outside the release schedule,
+or when a release needs to go out before the next scheduled run.
 
 #### Preparing the release
 
@@ -105,19 +124,26 @@ In any case, before the release:
 
 #### Performing the release
 
-Trigger the CI release job to automatically publish artifacts and documentation...
+You need Maintain or Admin access to Hibernate ORM.
 
-* Do *not* mark the Jira Release as "released" or close issues,
-  the release job triggers Jira automation that does it for you.
-* Do *not* update the repository (in particular changelog.txt and README.md), 
-  the release job does it for you.
-* Trigger the release on CI:
-  * Go to CI, to [the "hibernate-orm-release" CI job](https://ci.hibernate.org/job/hibernate-orm-release/).
-  * Click the "run" button (the green triangle on top of a clock, to the right) next to the branch you want to release.
-  * **Be careful** when filling the form with the build parameters.
-    Note only `RELEASE_VERSION` is absolutely necessary.
-  * Note that for new branches where the job has never run, the first run may not ask for parameters and thus may fail:
-    that's expected, just run it again.
+1. Open [Publish release or snapshot](https://github.com/hibernate/hibernate-orm/actions/workflows/publish.yml)
+   and click **Run workflow**. Select the target in GitHub’s **Branch** dropdown.
+2. Choose **Release**. Select **Dry run** for a rehearsal.
+   Supply the release version for `main` or a first release of a series.
+   You can leave it blank for a patch release on its matching numbered branch.
+   Add release highlights if needed.
+3. Open the request from the project's run summary and follow the link in
+   the deployment status to the publishing run in `hibernate/.github`.
+
+The release workflow updates the changelog and README and runs Jira release
+automation. Leave those updates to the workflow.
+
+To publish a snapshot, choose **Snapshot**, select the target branch, and leave
+the version and highlights empty.
+
+If a release fails after pushing its tag, keep the tag and check which
+destinations received the release before retrying. Follow the
+[shared recovery instructions](https://github.com/hibernate/.github/blob/main/PUBLISHING.md#release-recovery).
 
 After the job succeeds:
 

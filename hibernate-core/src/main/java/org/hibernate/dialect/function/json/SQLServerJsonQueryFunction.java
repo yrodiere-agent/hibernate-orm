@@ -124,7 +124,7 @@ public class SQLServerJsonQueryFunction extends JsonQueryFunction {
 						passingClause.getPassingExpressions().get( indexAccess.parameterName() )
 				);
 				sqlAppender.appendSql( "'strict $[" );
-				sqlAppender.appendSql( literalValue.toString() );
+				JsonPathHelper.appendJsonPassingLiteralValue( sqlAppender, literalValue );
 				sqlAppender.appendSql( "]'" );
 			}
 			else {
@@ -137,7 +137,7 @@ public class SQLServerJsonQueryFunction extends JsonQueryFunction {
 			final JsonPathHelper.JsonPathElement jsonPathElement = jsonPathElements.get( index );
 			if ( jsonPathElement instanceof JsonPathHelper.JsonAttribute attribute ) {
 				sqlAppender.appendSql( "t.[key]=" );
-				sqlAppender.appendSingleQuoteEscapedString( attribute.attribute() );
+				sqlAppender.appendLiteral( attribute.attribute() );
 			}
 			else if ( jsonPathElement instanceof JsonPathHelper.JsonIndexAccess indexAccess ) {
 				sqlAppender.appendSql( "t.[key]=" );

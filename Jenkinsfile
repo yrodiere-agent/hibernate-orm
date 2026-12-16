@@ -4,9 +4,6 @@
  */
 
 import groovy.transform.Field
-import io.jenkins.blueocean.rest.impl.pipeline.PipelineNodeGraphVisitor
-import io.jenkins.blueocean.rest.impl.pipeline.FlowNodeWrapper
-import org.jenkinsci.plugins.workflow.support.steps.build.RunWrapper
 
 /*
  * See https://github.com/hibernate/hibernate-jenkins-pipeline-helpers
@@ -22,38 +19,13 @@ import org.hibernate.jenkins.pipeline.helpers.job.JobHelper
 this.helper = new JobHelper(this)
 
 helper.runWithNotification {
+env.COMMON_GRADLE_ARGS = '-Igradle/init.gradle'
+
 stage('Configure') {
 	requireApprovalForPullRequest 'hibernate'
 
 	this.environments = [
-//		new BuildEnvironment( dbName: 'h2' ),
-//		new BuildEnvironment( dbName: 'hsqldb' ),
-//		new BuildEnvironment( dbName: 'derby' ),
-//		new BuildEnvironment( dbName: 'mysql' ),
-//		new BuildEnvironment( dbName: 'mariadb' ),
-//		new BuildEnvironment( dbName: 'postgresql' ),
-//		new BuildEnvironment( dbName: 'edb' ),
-//		new BuildEnvironment( dbName: 'oracle' ),
-//		new BuildEnvironment( dbName: 'db2' ),
-//		new BuildEnvironment( dbName: 'mssql' ),
-//		new BuildEnvironment( dbName: 'sybase' ),
-// Don't build with HANA by default, but only do it nightly until we receive a 3rd instance
-// 		new BuildEnvironment( dbName: 'hana_cloud', dbLockableResource: 'hana-cloud', dbLockResourceAsHost: true ),
-		new BuildEnvironment( node: 's390x' ),
-		// We generally build with JDK 25, but our baseline is Java 17, so we test with JDK 17, to be sure everything works.
-		new BuildEnvironment( mainJdkVersion: '25', testJdkVersion: '17' ),
-		// Additionally, have one job that builds using JDK 17 as well
-		new BuildEnvironment( mainJdkVersion: '17', additionalOptions: '-Porm.jdk.min=17' ),
-		new BuildEnvironment( mainJdkVersion: '25', testJdkVersion: '21' ),
-		// We want to enable preview features when testing newer builds of OpenJDK:
-		// even if we don't use these features, just enabling them can cause side effects
-		// and it's useful to test that.
-		new BuildEnvironment( testJdkVersion: '25', testJdkLauncherArgs: '--enable-preview', additionalOptions: '-PskipJacoco=true' ),
-		// The following JDKs aren't supported by Hibernate ORM out-of-the box yet:
-		// they require the use of -Dnet.bytebuddy.experimental=true.
-		// Make sure to remove that argument as soon as possible
-		// -- generally that requires upgrading bytebuddy after the JDK goes GA.
-		new BuildEnvironment( testJdkVersion: '26', testJdkLauncherArgs: '--enable-preview -Dnet.bytebuddy.experimental=true', additionalOptions: '-PskipJacoco=true' )
+		new BuildEnvironment( node: 's390x' )
 	];
 
 	if ( env.CHANGE_ID ) {
@@ -65,9 +37,6 @@ stage('Configure') {
 		}
 		if ( pullRequest.labels.contains( 'sybase' ) ) {
 			this.environments.add( new BuildEnvironment( dbName: 'sybase_jconn' ) )
-		}
-		if ( pullRequest.labels.contains( 'tidb' ) ) {
-			this.environments.add( new BuildEnvironment( dbName: 'tidb', node: 'tidb', notificationRecipients: 'tidb_hibernate@pingcap.com' ) )
 		}
 	}
 
@@ -171,7 +140,7 @@ stage('Build') {
 						}
 						stage('Test') {
 							String args = "${buildEnv.additionalOptions ?: ''} ${state[buildEnv.tag]['additionalOptions'] ?: ''}"
-							withEnv(["RDBMS=${buildEnv.dbName}", 'CI_SYSTEM=jenkins']) {
+							withEnv(["RDBMS=${buildEnv.dbName}"]) {
 								tryFinally({
 									if (buildEnv.dbLockableResource == null) {
 										withCredentials([file(credentialsId: 'sybase-jconnect-driver', variable: 'jconnect_driver')]) {
@@ -200,10 +169,6 @@ stage('Build') {
 						if ( state[buildEnv.tag]['containerName'] != null ) {
 							sh "docker rm -f ${state[buildEnv.tag]['containerName']}"
 						}
-						// Skip this for PRs
-						if ( !env.CHANGE_ID && buildEnv.notificationRecipients != null ) {
-							handleNotifications(currentBuild, buildEnv)
-						}
 					})
 				}
 			}
@@ -228,7 +193,6 @@ class BuildEnvironment {
 	String dbLockableResource
 	boolean dbLockResourceAsHost
 	String additionalOptions
-	String notificationRecipients
 	boolean longRunning
 
 	String toString() { getTag() }
@@ -261,7 +225,7 @@ void ciBuild(buildEnv, String args) {
 		withCredentials([string(credentialsId: develocityCredentialsId,
 				variable: 'DEVELOCITY_ACCESS_KEY')]) {
 			withGradle { // withDevelocity, actually: https://plugins.jenkins.io/gradle/#plugin-content-capturing-build-scans-from-jenkins-pipeline
-				sh "./ci/build.sh $args"
+				sh "./ci/build.sh \$COMMON_GRADLE_ARGS $args"
 			}
 		}
 	}
@@ -269,20 +233,20 @@ void ciBuild(buildEnv, String args) {
 		// Pull request: we can't pass credentials to the build, since we'd be exposing secrets to e.g. tests.
 		// We do the build first, then publish the build scan separately.
 		tryFinally({
-			sh "./ci/build.sh $args"
+			sh "./ci/build.sh \$COMMON_GRADLE_ARGS $args"
 		}, { // Finally
 			withCredentials([string(credentialsId: 'develocity.commonhaus.dev-access-key-pr',
 					variable: 'DEVELOCITY_ACCESS_KEY')]) {
 				withGradle { // withDevelocity, actually: https://plugins.jenkins.io/gradle/#plugin-content-capturing-build-scans-from-jenkins-pipeline
 					// Don't fail a build if publishing fails
-					sh './gradlew buildScanPublishPrevious || true'
+					sh "./gradlew \$COMMON_GRADLE_ARGS buildScanPublishPrevious || true"
 				}
 			}
 		})
 	}
 	else {
 		// Don't do build scans
-		sh "./ci/build.sh $args"
+		sh "./ci/build.sh \$COMMON_GRADLE_ARGS $args"
 	}
 }
 
@@ -293,71 +257,6 @@ void pruneDockerContainers() {
 		sh 'docker network prune -f || true'
 		sh 'docker volume prune -f || true'
 	}
-}
-
-void handleNotifications(currentBuild, buildEnv) {
-	def currentResult = getParallelResult(currentBuild, buildEnv.tag)
-	boolean success = currentResult == 'SUCCESS' || currentResult == 'UNKNOWN'
-	def previousResult = currentBuild.previousBuild == null ? null : getParallelResult(currentBuild.previousBuild, buildEnv.tag)
-
-	// Ignore success after success
-	if ( !( success && previousResult == 'SUCCESS' ) ) {
-		def subject
-		def body
-		if ( success ) {
-			if ( previousResult != 'SUCCESS' && previousResult != null ) {
-				subject = "${env.JOB_NAME} - Build ${env.BUILD_NUMBER} - Fixed"
-				body = """<p>${env.JOB_NAME} - Build ${env.BUILD_NUMBER} - Fixed:</p>
-					<p>Check console output at <a href='${env.BUILD_URL}'>${env.BUILD_URL}</a> to view the results.</p>"""
-			}
-			else {
-				subject = "${env.JOB_NAME} - Build ${env.BUILD_NUMBER} - Success"
-				body = """<p>${env.JOB_NAME} - Build ${env.BUILD_NUMBER} - Success:</p>
-					<p>Check console output at <a href='${env.BUILD_URL}'>${env.BUILD_URL}</a> to view the results.</p>"""
-			}
-		}
-		else if (currentBuild.rawBuild.getActions(jenkins.model.InterruptedBuildAction.class).isEmpty()) {
-			// If there are interrupted build actions, this means the build was cancelled, probably superseded
-			// Thanks to https://issues.jenkins.io/browse/JENKINS-43339 for the "hack" to determine this
-			if ( currentResult == 'FAILURE' ) {
-				if ( previousResult != null && previousResult == "FAILURE" ) {
-					subject = "${env.JOB_NAME} - Build ${env.BUILD_NUMBER} - Still failing"
-					body = """<p>${env.JOB_NAME} - Build ${env.BUILD_NUMBER} - Still failing:</p>
-						<p>Check console output at <a href='${env.BUILD_URL}'>${env.BUILD_URL}</a> to view the results.</p>"""
-				}
-				else {
-					subject = "${env.JOB_NAME} - Build ${env.BUILD_NUMBER} - Failure"
-					body = """<p>${env.JOB_NAME} - Build ${env.BUILD_NUMBER} - Failure:</p>
-						<p>Check console output at <a href='${env.BUILD_URL}'>${env.BUILD_URL}</a> to view the results.</p>"""
-				}
-			}
-			else {
-				subject = "${env.JOB_NAME} - Build ${env.BUILD_NUMBER} - ${currentResult}"
-				body = """<p>${env.JOB_NAME} - Build ${env.BUILD_NUMBER} - ${currentResult}:</p>
-					<p>Check console output at <a href='${env.BUILD_URL}'>${env.BUILD_URL}</a> to view the results.</p>"""
-			}
-		}
-
-		emailext(
-				subject: subject,
-				body: body,
-				to: buildEnv.notificationRecipients
-		)
-	}
-}
-
-@NonCPS
-String getParallelResult( RunWrapper build, String parallelBranchName ) {
-    def visitor = new PipelineNodeGraphVisitor( build.rawBuild )
-    def branch = visitor.pipelineNodes.find{ it.type == FlowNodeWrapper.NodeType.PARALLEL && parallelBranchName == it.displayName }
-    if ( branch == null ) {
-    	echo "Couldn't find parallel branch name '$parallelBranchName'. Available parallel branch names:"
-		visitor.pipelineNodes.findAll{ it.type == FlowNodeWrapper.NodeType.PARALLEL }.each{
-			echo " - ${it.displayName}"
-		}
-    	return null;
-    }
-    return branch.status.result
 }
 
 // try-finally construct that properly suppresses exceptions thrown in the finally block.

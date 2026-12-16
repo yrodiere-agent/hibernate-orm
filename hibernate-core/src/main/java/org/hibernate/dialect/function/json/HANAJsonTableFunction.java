@@ -4,7 +4,7 @@
  */
 package org.hibernate.dialect.function.json;
 
-import org.checkerframework.checker.nullness.qual.Nullable;
+import jakarta.annotation.Nullable;
 import org.hibernate.QueryException;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.metamodel.mapping.EmbeddableValuedModelPart;
@@ -104,9 +104,9 @@ public class HANAJsonTableFunction extends JsonTableFunction {
 				assert rawJsonPath.charAt( 0 ) == '$';
 				final String jsonPath = "$.v" + rawJsonPath.substring( 1 );
 
-				sqlAppender.appendSql( "nested path '" );
-				sqlAppender.appendSql( jsonPath );
-				sqlAppender.appendSql( "' columns" );
+				sqlAppender.appendSql( "nested path " );
+				sqlAppender.appendLiteral( jsonPath );
+				sqlAppender.appendSql( " columns" );
 			}
 			else {
 				sqlAppender.appendSql( "nested path '$.v' columns" );
