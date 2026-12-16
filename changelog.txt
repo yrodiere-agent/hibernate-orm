@@ -1,6 +1,49 @@
 Hibernate 6 Changelog
 =======================
 
+Changes in 6.6.59.Final (October 18, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40452
+
+
+Changes in 6.6.58.Final (September 20, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40445
+
+
+** Bug
+    * HHH-20892  IllegalArgumentException when removing entity referenced by @Subselect @Immutable entity 
+    * HHH-20855 SQL Server temporal rounding causing trouble with sub-micro input values
+
+Changes in 6.6.57.Final (September 13, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40440
+
+
+** Task
+    * HHH-20848 Drop meaningless "provided" dependency to ant in hibernate-envers
+
+Changes in 6.6.56.Final (August 23, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/40368
+
+
+** Bug
+    * HHH-20696 Implicit name of list index columns not applied by MetadataBuilder
+
+Changes in 6.6.55.Final (August 02, 2026)
+------------------------------------------------------------------------------------------------------------------------
+
+https://hibernate.atlassian.net/projects/HHH/versions/39927
+
+
+** Task
+    * HHH-20736 Tune the content of javadocs to reduce the size of files published to Maven Central
+
 Changes in 6.6.54.Final (June 28, 2026)
 ------------------------------------------------------------------------------------------------------------------------
 
